@@ -5,6 +5,7 @@ import { computePlanHash } from "@/lib/canonical-hash";
 import {
   createWorkflowWithPlan,
   ownerTransitionWorkflow,
+  reviseExecutionPlan,
   type WorkflowOrderResult,
 } from "@/lib/nexus-db";
 import { getOwnerSessionFromRequest } from "@/lib/owner-auth";
@@ -125,4 +126,86 @@ export async function transitionWorkflowAction(
     revalidatePath("/");
   }
   return result;
+}
+
+export interface ReviseWorkflowPlanActionState {
+  ok: boolean;
+  message?: string;
+  error?: string;
+}
+
+const STRICT_AMR = new Set(["totp", "webauthn", "mfa/totp"]);
+
+export async function reviseWorkflowPlanAction(
+  _prevState: ReviseWorkflowPlanActionState,
+  formData: FormData
+): Promise<ReviseWorkflowPlanActionState> {
+  const auth = await getOwnerSessionFromRequest();
+  if (!auth.ok) {
+    return { ok: false, error: auth.message || "unauthorized" };
+  }
+
+  const workflowId = String(formData.get("workflow_id") ?? "").trim();
+  const policyVersion = String(formData.get("policy_version") ?? "").trim();
+  const reason = String(formData.get("reason") ?? "").trim();
+  const rawRiskTier = String(formData.get("risk_tier") ?? "").trim().toLowerCase();
+  const requiresMfa =
+    formData.get("requires_mfa") === "true" || formData.get("requires_mfa") === "on";
+  const rawPlanBody = String(formData.get("plan_body_json") ?? "{}").trim();
+
+  if (!workflowId) {
+    return { ok: false, error: "workflow_id_required" };
+  }
+
+  let planBody: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(rawPlanBody || "{}");
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { ok: false, error: "plan_body_must_be_object" };
+    }
+    planBody = parsed as Record<string, unknown>;
+  } catch {
+    return { ok: false, error: "invalid_plan_body_json" };
+  }
+
+  const riskTier = ALLOWED_RISK_TIERS.has(rawRiskTier)
+    ? (rawRiskTier as "low" | "medium" | "high" | "critical")
+    : undefined;
+
+  const amrList = (auth.session.mfaAmr ?? []).map((m) => m.toLowerCase().trim());
+  const hasStrictAmr = amrList.some((m) => STRICT_AMR.has(m));
+  if (
+    (riskTier === "high" || riskTier === "critical" || requiresMfa) &&
+    (!auth.session.mfaVerified || !hasStrictAmr)
+  ) {
+    return { ok: false, error: "aal2_amr_required" };
+  }
+
+  const planHash = await computePlanHash(planBody);
+  const actor = auth.session.email || auth.session.userId;
+
+  try {
+    const result = await reviseExecutionPlan({
+      workflowId,
+      actorUserId: actor,
+      planBody,
+      planHash,
+      riskTier,
+      requiresMfa,
+      policyVersion: policyVersion || undefined,
+      mfaVerified: auth.session.mfaVerified,
+      mfaAmr: auth.session.mfaAmr,
+      reason: reason || undefined,
+    });
+    revalidatePath("/");
+    return {
+      ok: true,
+      message: `Plan revised to v${result.new_plan_version} (invalidated ${result.invalidated_approvals_count} approval(s)).`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "revise_plan_failed",
+    };
+  }
 }

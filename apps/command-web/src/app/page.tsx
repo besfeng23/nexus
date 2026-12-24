@@ -1,4 +1,4 @@
-import { fetchNexusOverview } from "@/lib/nexus-db";
+import { fetchNexusOverview, getWorkerReadinessFlags } from "@/lib/nexus-db";
 import { getOwnerSessionFromRequest } from "@/lib/owner-auth";
 import { ApprovalInbox } from "@/app/components/approval-inbox";
 import { BuildTheatre } from "@/app/components/build-theatre";
@@ -8,6 +8,7 @@ import {
   OwnerSignOutButton,
 } from "@/app/components/owner-auth-card";
 import { OwnerMfaCard } from "@/app/components/owner-mfa-card";
+import { WorkerReadinessCard } from "@/app/components/worker-readiness-card";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -145,6 +146,8 @@ export default async function PandoraCommandPage() {
             recentApprovals={data.recentApprovals}
             ownerMfaVerified={auth.session.mfaVerified}
           />
+
+          <WorkerReadinessCard readiness={getWorkerReadinessFlags()} />
 
           <BuildTheatre
             projects={data.projects}

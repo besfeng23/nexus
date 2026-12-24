@@ -761,3 +761,138 @@ export async function ownerTransitionWorkflow(
     message: `Workflow transitioned ${rpcJson.previous_state ?? ""} → ${rpcJson.state ?? input.targetState}.`,
   };
 }
+
+// --- Slice v7 surgical additions (append-only) ---
+
+export interface WorkerReadinessFlags {
+  worker_token_configured: boolean;
+  runtime_read_token_configured: boolean;
+  auth_configured: boolean;
+  owner_allowlist_count: number;
+}
+
+export interface ReviseExecutionPlanParams {
+  workflowId: string;
+  actorUserId: string;
+  planBody: Record<string, unknown>;
+  planHash: string;
+  riskTier?: "low" | "medium" | "high" | "critical";
+  requiresMfa?: boolean;
+  policyVersion?: string;
+  mfaVerified?: boolean;
+  mfaAmr?: string[];
+  reason?: string;
+}
+
+export interface ReviseExecutionPlanResult {
+  workflow_id: string;
+  workflow_state: string;
+  current_plan_hash: string;
+  superseded_plan_id: string;
+  new_plan_id: string;
+  new_plan_version: number;
+  invalidated_approvals_count: number;
+}
+
+export interface AuditTimelineEntry {
+  occurred_at: string | null;
+  source_table: "execution_plans" | "approvals" | "workflow_steps" | "evidence_artifacts";
+  record_id: string;
+  event_label: string;
+  actor: string | null;
+  detail: Record<string, unknown>;
+}
+
+export function getWorkerReadinessFlags(): WorkerReadinessFlags {
+  const allowlistCount = (process.env.NEXUS_OWNER_USER_IDS ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean).length;
+
+  const authConfigured = Boolean(
+    process.env.NEXUS_AUTH_SUPABASE_URL?.trim() &&
+      process.env.NEXUS_AUTH_SUPABASE_ANON_KEY?.trim() &&
+      process.env.NEXUS_SUPABASE_URL?.trim() &&
+      process.env.NEXUS_SUPABASE_SERVICE_ROLE_KEY?.trim()
+  );
+
+  return {
+    worker_token_configured: Boolean(process.env.NEXUS_WORKER_TOKEN?.trim()),
+    runtime_read_token_configured: Boolean(process.env.NEXUS_RUNTIME_READ_TOKEN?.trim()),
+    auth_configured: authConfigured,
+    owner_allowlist_count: allowlistCount,
+  };
+}
+
+export async function reviseExecutionPlan(
+  params: ReviseExecutionPlanParams
+): Promise<ReviseExecutionPlanResult> {
+  const baseUrl = process.env.NEXUS_SUPABASE_URL?.trim();
+  const serviceKey = process.env.NEXUS_SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!baseUrl || !serviceKey) {
+    throw new Error("nexus_supabase_service_unconfigured");
+  }
+
+  const res = await fetch(`${baseUrl}/rest/v1/rpc/revise_execution_plan`, {
+    method: "POST",
+    cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: serviceKey,
+      Authorization: `Bearer ${serviceKey}`,
+      "Content-Profile": "nexus",
+      "Accept-Profile": "nexus",
+    },
+    body: JSON.stringify({
+      p_workflow_id: params.workflowId,
+      p_actor_user_id: params.actorUserId,
+      p_plan_body: params.planBody,
+      p_plan_hash: params.planHash,
+      p_risk_tier: params.riskTier ?? null,
+      p_requires_mfa: params.requiresMfa ?? null,
+      p_policy_version: params.policyVersion ?? null,
+      p_mfa_verified: params.mfaVerified ?? false,
+      p_mfa_amr: params.mfaAmr ?? [],
+      p_reason: params.reason ?? null,
+    }),
+  });
+
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`revise_execution_plan_failed:${res.status}:${body}`);
+  }
+
+  const rows = (await res.json()) as ReviseExecutionPlanResult[];
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error("revise_execution_plan_empty");
+  }
+  return rows[0];
+}
+
+export async function fetchAuditTimeline(workflowId: string): Promise<AuditTimelineEntry[]> {
+  const baseUrl = process.env.NEXUS_SUPABASE_URL?.trim();
+  const serviceKey = process.env.NEXUS_SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!baseUrl || !serviceKey) {
+    throw new Error("nexus_supabase_service_unconfigured");
+  }
+
+  const res = await fetch(`${baseUrl}/rest/v1/rpc/list_audit_timeline`, {
+    method: "POST",
+    cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: serviceKey,
+      Authorization: `Bearer ${serviceKey}`,
+      "Content-Profile": "nexus",
+      "Accept-Profile": "nexus",
+    },
+    body: JSON.stringify({ p_workflow_id: workflowId }),
+  });
+
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`list_audit_timeline_failed:${res.status}:${body}`);
+  }
+
+  return (await res.json()) as AuditTimelineEntry[];
+}

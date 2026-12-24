@@ -1,9 +1,11 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import {
   submitNewWorkflowOrder,
+  reviseWorkflowPlanAction,
   transitionWorkflowAction,
+  type ReviseWorkflowPlanActionState,
 } from "@/app/actions/workflows";
 import type {
   NexusEvidenceArtifact,
@@ -78,6 +80,87 @@ function WorkflowLifecycleControls({ wf }: { wf: NexusWorkflow }) {
           {state.message}
         </div>
       )}
+    </div>
+  );
+}
+
+const INITIAL_REVISE_STATE: ReviseWorkflowPlanActionState = { ok: false };
+
+export function RevisePlanControls(props: {
+  workflowId: string;
+  defaultRiskTier?: "low" | "medium" | "high" | "critical";
+  defaultRequiresMfa?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [state, formAction, isPending] = useActionState(
+    reviseWorkflowPlanAction,
+    INITIAL_REVISE_STATE
+  );
+
+  return (
+    <div className="nexus-revise-wrap">
+      <button
+        type="button"
+        className="nexus-revise-toggle"
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        {open ? "Close Revise Plan" : "Revise Plan"}
+      </button>
+
+      {open ? (
+        <form action={formAction} className="nexus-revise-panel">
+          <input type="hidden" name="workflow_id" value={props.workflowId} />
+
+          <label>
+            Policy Version
+            <input type="text" name="policy_version" placeholder="policy-v7" />
+          </label>
+
+          <label>
+            Risk Tier
+            <select name="risk_tier" defaultValue={props.defaultRiskTier ?? "medium"}>
+              <option value="low">low</option>
+              <option value="medium">medium</option>
+              <option value="high">high</option>
+              <option value="critical">critical</option>
+            </select>
+          </label>
+
+          <label className="nexus-checkbox-row">
+            <input
+              type="checkbox"
+              name="requires_mfa"
+              defaultChecked={Boolean(props.defaultRequiresMfa)}
+            />
+            Requires MFA (totp / webauthn / mfa/totp)
+          </label>
+
+          <label>
+            Revision Reason
+            <input type="text" name="reason" placeholder="Updated scope or constraints" />
+          </label>
+
+          <label>
+            Plan Body JSON
+            <textarea name="plan_body_json" rows={3} defaultValue="{}" />
+          </label>
+
+          <button type="submit" disabled={isPending}>
+            {isPending ? "Revising..." : "Submit Plan Revision"}
+          </button>
+
+          {state.ok && state.message ? (
+            <p className="nexus-status-banner" role="status">
+              {state.message}
+            </p>
+          ) : null}
+          {!state.ok && state.error ? (
+            <p className="nexus-status-error" role="alert">
+              {state.error}
+            </p>
+          ) : null}
+        </form>
+      ) : null}
     </div>
   );
 }
@@ -270,6 +353,9 @@ export function BuildTheatre({
                 )}
 
                 <WorkflowLifecycleControls wf={wf} />
+                {wf.state !== "Completed" && wf.state !== "Cancelled" && (
+                  <RevisePlanControls workflowId={wf.id} />
+                )}
 
                 {wfSteps.length > 0 && (
                   <div style={{ marginTop: "0.75rem" }}>

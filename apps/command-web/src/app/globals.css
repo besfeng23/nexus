@@ -544,3 +544,93 @@ tr:last-child td {
   opacity: 0.55;
   cursor: not-allowed;
 }
+
+/* --- Slice v7 surgical additions (append-only) --- */
+.nexus-readiness-card {
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 0.75rem;
+  padding: 0.875rem 1rem;
+  display: grid;
+  gap: 0.625rem;
+}
+
+.nexus-readiness-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.nexus-readiness-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 0.875rem;
+}
+
+.nexus-endpoint-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.nexus-endpoint-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 0.5rem;
+  padding: 0.35rem 0.6rem;
+  background: transparent;
+  cursor: pointer;
+  font-size: 0.8125rem;
+}
+
+.nexus-sso-note {
+  margin: 0;
+  font-size: 0.8125rem;
+  opacity: 0.85;
+}
+
+.nexus-revise-wrap {
+  margin-top: 0.5rem;
+}
+
+.nexus-revise-panel {
+  margin-top: 0.5rem;
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px dashed rgba(148, 163, 184, 0.45);
+  display: grid;
+  gap: 0.625rem;
+}
+
+.nexus-revise-panel label {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.8125rem;
+}
+
+.nexus-checkbox-row {
+  grid-auto-flow: column;
+  justify-content: start;
+  align-items: center;
+}
+
+.nexus-status-error {
+  margin: 0;
+  color: #dc2626;
+  font-size: 0.8125rem;
+}
+
+.nexus-revise-toggle {
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  border-radius: 0.45rem;
+  padding: 0.3rem 0.65rem;
+  background: transparent;
+  cursor: pointer;
+  font-size: 0.78rem;
+}
