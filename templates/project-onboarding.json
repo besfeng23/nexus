@@ -1,0 +1,90 @@
+{
+  "template_version": "phase8-onboarding-v1",
+  "description": "Strict onboarding template for a 4th Nexus project (e.g. plp or barangayos). Copy, fill every <placeholder>, and follow docs/PROJECT_ONBOARDING.md. Contains no secrets.",
+  "zero_aws": true,
+  "project": {
+    "org_id": "mbanatao",
+    "project_key": "<lowercase-hyphenated-project-key>",
+    "display_name": "<Project display name>",
+    "sensitivity_tier": "restricted",
+    "zdr_required": true,
+    "is_pilot": true,
+    "status": "active",
+    "metadata": {
+      "repo": "besfeng23/<repo>",
+      "forbid_aws_connectors": true
+    }
+  },
+  "project_chief": {
+    "chief_key": "chief_<project_key>",
+    "display_name": "<Project> Chief of Staff",
+    "allowed_capabilities": [
+      "github.read",
+      "memory.read"
+    ],
+    "max_plan_risk": "read",
+    "status": "active",
+    "single_chief_only": true
+  },
+  "project_runtime_policies": {
+    "max_daily_spend_usd": 0.5,
+    "max_workflow_spend_usd": 0.05,
+    "max_step_retries": 2,
+    "allowed_providers": [
+      "google_gemini"
+    ],
+    "zdr_required": true,
+    "paused": false,
+    "schema_mapping": {
+      "max_daily_spend_usd": "nexus.project_runtime_policies.daily_spend_cap_usd (per project, sql/015); org-wide ceiling nexus.runtime_controls.max_daily_spend_usd (sql/010)",
+      "max_workflow_spend_usd": "nexus.runtime_controls.max_workflow_spend_usd (org-wide, sql/010)",
+      "max_step_retries": "nexus.runtime_controls.max_step_retries (org-wide, 1..10, sql/010)",
+      "allowed_providers": "nexus.project_runtime_policies.allowed_providers (subset of google_gemini, openai, anthropic)"
+    }
+  },
+  "guardrail_module": {
+    "module_path": "apps/command-web/src/lib/<project_key>-guardrails.mjs",
+    "policy_key": "<PREFIX>-GRD-001",
+    "rules": [
+      "<PREFIX>-GRD-001"
+    ],
+    "deterministic": true,
+    "scoped_to_project_key_only": true,
+    "mode": "block",
+    "zero_aws": true,
+    "no_raw_client_pii": true,
+    "telemetry": {
+      "step_key": "<project_key>_guardrail_ai_step_0",
+      "capability_id": "nexus.guardrail.<project_key>_check",
+      "output_payload_guardrail_required": true,
+      "included_in_proof_sha": true
+    }
+  },
+  "pilot_draft": {
+    "count": 1,
+    "target_state": "AwaitingApproval",
+    "staged_via": "scripts/stage-plan.mjs",
+    "stage_command": "node scripts/stage-plan.mjs --dry-run --file <pilot-plan.json> --sql",
+    "plan_hash_rule": "canonical SHA-256 from scripts/stage-plan.mjs, 64 lowercase hex; passed explicitly to nexus.create_workflow_with_plan (never Postgres plan_body::text hashing)",
+    "risk_tier": "low",
+    "plan_body": {
+      "goal": "<one low-risk read-only pilot goal>",
+      "steps": [
+        {
+          "step_key": "<project_key>_guardrail_ai_step_0",
+          "capability_id": "nexus.guardrail.<project_key>_check"
+        }
+      ]
+    }
+  },
+  "approval": {
+    "required": true,
+    "method": "owner AAL2 (MFA) approval in the Approval Inbox",
+    "auto_approve": false
+  },
+  "post_run_verification": {
+    "guardrail_telemetry_non_null": true,
+    "memory_evidence_outbox": "one sanitized row (status pending), zero raw prompts, zero client PII, zero secrets",
+    "micro_dollar_reconciliation": "workflow spend equals the sum of its ledger entries and matches daily_cost_rollups"
+  }
+}

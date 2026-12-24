@@ -347,4 +347,62 @@ await test("Backup tier: stale gha-nexus-worker-01 with fresh vercel-cron-01 is 
   assert.match(readText("apps/command-web/src/app/api/worker/health/route.ts"), /classifyWorkerFleet\(health\.workers\)/);
 });
 
+await test("Onboarding template: templates/project-onboarding.json locks project_key, single chief, policies, guardrail, staged pilot", () => {
+  const raw = readText("templates/project-onboarding.json");
+  const t = JSON.parse(raw);
+  assert.equal(t.zero_aws, true);
+  assert.equal(typeof t.project?.project_key, "string");
+  assert.ok(t.project.project_key.trim().length > 0, "project_key required");
+  assert.equal(t.project?.metadata?.forbid_aws_connectors, true);
+  assert.ok(t.project_chief && typeof t.project_chief === "object" && !Array.isArray(t.project_chief), "single project_chief object");
+  assert.equal(typeof t.project_chief.chief_key, "string");
+  assert.ok(t.project_chief.chief_key.trim().length > 0, "chief_key required");
+  assert.equal(t.project_chief.single_chief_only, true);
+  assert.equal(t.project_chiefs, undefined, "no chief list allowed");
+  const pol = t.project_runtime_policies ?? {};
+  for (const k of ["max_daily_spend_usd", "max_workflow_spend_usd"]) {
+    assert.equal(typeof pol[k], "number", k);
+    assert.ok(pol[k] > 0 && pol[k] <= 1, k + " conservative");
+  }
+  assert.ok(Number.isInteger(pol.max_step_retries) && pol.max_step_retries >= 1 && pol.max_step_retries <= 10, "max_step_retries 1..10");
+  assert.ok(Array.isArray(pol.allowed_providers) && pol.allowed_providers.length > 0, "allowed_providers non-empty");
+  for (const prov of pol.allowed_providers) assert.ok(["google_gemini", "openai", "anthropic"].includes(prov), "known provider " + prov);
+  const g = t.guardrail_module ?? {};
+  assert.equal(typeof g.policy_key, "string");
+  assert.ok(Array.isArray(g.rules) && g.rules.length > 0, "guardrail rules non-empty");
+  assert.equal(g.deterministic, true);
+  assert.equal(g.zero_aws, true);
+  assert.equal(g.no_raw_client_pii, true);
+  const pd = t.pilot_draft ?? {};
+  assert.equal(pd.count, 1);
+  assert.equal(pd.target_state, "AwaitingApproval");
+  assert.equal(pd.staged_via, "scripts/stage-plan.mjs");
+  assert.match(String(pd.stage_command), /scripts\/stage-plan\.mjs/);
+  assert.equal(t.approval?.auto_approve, false);
+  // Zero secrets / AWS keys anywhere in the template.
+  assert.doesNotMatch(raw, /AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|aws_secret|aws_access_key|AWS_ROLE_ARN|bedrock|arn:aws/i);
+  assert.doesNotMatch(raw, /sk-[A-Za-z0-9]{8,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_|eyJ[A-Za-z0-9_-]{20,}\.|sb_secret_|service_role_key|Bearer\s+[A-Za-z0-9]/);
+  const walk = (v, path) => {
+    if (Array.isArray(v)) v.forEach((x, i) => walk(x, path + "[" + i + "]"));
+    else if (v && typeof v === "object") {
+      for (const [k, x] of Object.entries(v)) {
+        assert.doesNotMatch(k, /(secret|password|token|api_?key|private_key|credential)/i, "secret-like key " + path + "." + k);
+        walk(x, path + "." + k);
+      }
+    }
+  };
+  walk(t, "$");
+});
+
+await test("Onboarding doc: docs/PROJECT_ONBOARDING.md exists and references scripts/stage-plan.mjs", () => {
+  assert.ok(fs.existsSync(path.join(rootDir, "docs/PROJECT_ONBOARDING.md")), "docs/PROJECT_ONBOARDING.md missing");
+  const d = readText("docs/PROJECT_ONBOARDING.md");
+  assert.match(d, /scripts\/stage-plan\.mjs/);
+  assert.match(d, /templates\/project-onboarding\.json/);
+  assert.match(d, /AwaitingApproval/);
+  assert.match(d, /AAL2/);
+  assert.match(d, /memory_evidence_outbox/);
+  assert.doesNotMatch(d, /AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{8,}|ghp_[A-Za-z0-9]{20,}/);
+});
+
 console.log(`\nPhase 8 verification: ${passed}/${passed} checks passed.`);
