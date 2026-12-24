@@ -1,0 +1,13 @@
+app = "nexus-workflow-worker"
+primary_region = "sin"
+
+[build]
+  dockerfile = "worker.Dockerfile"
+
+[env]
+  NODE_ENV = "production"
+  NEXUS_WORKER_REGION = "sin"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

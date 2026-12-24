@@ -1,0 +1,24 @@
+:root {
+  --nexus-ivory: #FBF9F5;
+  --nexus-stone: #F3EFE6;
+  --nexus-espresso: #1F1B16;
+  --nexus-olive-gold: #8A7B3E;
+  --nexus-border: #DDD6C8;
+}
+
+body {
+  background: var(--nexus-ivory);
+  color: var(--nexus-espresso);
+  font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+  margin: 0;
+}
+
+h1, h2, h3 {
+  font-family: Georgia, "Times New Roman", serif;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+code, .mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}

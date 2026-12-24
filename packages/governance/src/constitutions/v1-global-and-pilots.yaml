@@ -1,0 +1,86 @@
+version: "1.0.0"
+org_id: "org_pandora"
+zero_aws: true
+
+# Strict precedence order (highest to lowest):
+# provider_platform > global_mandatory > global_default > project_overlay > agent_contract > approved_plan_hash
+
+global_mandatory:
+  - rule_key: "deny_aws_services"
+    precedence_layer: "global_mandatory"
+    effect: "deny"
+    capability_pattern: "aws.*"
+    resource_pattern: "*"
+    rationale: "Zero AWS services or connectors permitted anywhere in Nexus."
+
+  - rule_key: "deny_secret_egress"
+    precedence_layer: "global_mandatory"
+    effect: "deny"
+    capability_pattern: "vault.read_plaintext"
+    resource_pattern: "*"
+    rationale: "Secrets must never be returned, logged, or placed in prompts."
+
+  - rule_key: "mfa_destructive_actions"
+    precedence_layer: "global_mandatory"
+    effect: "require_mfa"
+    capability_pattern: "*.delete*"
+    resource_pattern: "*"
+    rationale: "All destructive operations require step-up MFA and hash-bound approval."
+
+  - rule_key: "approval_production_writes"
+    precedence_layer: "global_mandatory"
+    effect: "require_approval"
+    capability_pattern: "supabase.database-query"
+    resource_pattern: "production/*"
+    rationale: "Production database queries and migrations require an approved plan hash."
+
+global_default:
+  - rule_key: "deny_by_default"
+    precedence_layer: "global_default"
+    effect: "deny"
+    capability_pattern: "*"
+    resource_pattern: "*"
+    rationale: "Fail closed on any capability not explicitly authorized."
+
+pilots:
+  mcpmaster-pandoras-box:
+    project_key: "mcpmaster-pandoras-box"
+    sensitivity_tier: "confidential"
+    zdr_required: true
+    overlay_rules:
+      - rule_key: "pandora_allow_readonly_audit"
+        precedence_layer: "project_overlay"
+        effect: "allow"
+        capability_pattern: "pandora.audit.verify"
+        resource_pattern: "mcpmaster-pandoras-box/*"
+        rationale: "Allow read-only hash-chain verification."
+      - rule_key: "pandora_approval_github_write"
+        precedence_layer: "project_overlay"
+        effect: "require_approval"
+        capability_pattern: "github.write*"
+        resource_pattern: "besfeng23/pandoras-box/*"
+        rationale: "All writes to the canonical gateway repo require hash-bound approval."
+
+  euroblend:
+    project_key: "euroblend"
+    sensitivity_tier: "internal"
+    zdr_required: false
+    overlay_rules:
+      - rule_key: "euroblend_deny_blacklisted_token"
+        precedence_layer: "project_overlay"
+        effect: "deny"
+        capability_pattern: "content.publish.*"
+        resource_pattern: "contains:1064"
+        rationale: "Brand guardrail: never publish the blacklisted string '1064' anywhere."
+      - rule_key: "euroblend_deny_criollo_typo"
+        precedence_layer: "project_overlay"
+        effect: "deny"
+        capability_pattern: "content.publish.*"
+        resource_pattern: "contains:Croillo"
+        rationale: "Brand guardrail: always spell 'Criollo', never 'Croillo'."
+      - rule_key: "euroblend_approval_email_dns"
+        precedence_layer: "project_overlay"
+        effect: "require_approval"
+        capability_pattern: "domain.dns.*"
+        resource_pattern: "drinkeuroblend.com/*"
+        rationale: "Outbound SMTP/DKIM changes on drinkeuroblend.com require owner approval."
