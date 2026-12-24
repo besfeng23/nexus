@@ -33,6 +33,14 @@ jobs:
         working-directory: apps/command-web
         run: pnpm exec tsc --noEmit
 
+      - name: Test MFA helpers
+        working-directory: apps/command-web
+        run: |
+          rm -rf /tmp/nexus-mfa-test
+          pnpm exec tsc src/lib/totp-mfa-helpers.ts --module nodenext --moduleResolution nodenext --target ES2022 --strict --types node --outDir /tmp/nexus-mfa-test
+          node --test ../../scripts/test-mfa-helpers.mjs
+          rm -rf /tmp/nexus-mfa-test
+
       - name: Check worker dry-run script
         run: node --check scripts/worker-dry-run.mjs
 
