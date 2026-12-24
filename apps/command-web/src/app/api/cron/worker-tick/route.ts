@@ -308,6 +308,20 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
         maxOutputTokens,
         timeoutMs: CRON_AI_TIMEOUT_MS,
         routingChains,
+        projectKey,
+        projectPolicyGuard: projectKey
+          ? async ({ provider, estimatedCostUsd }) => {
+              const g = await callNexusRpcRaw(db, "check_project_runtime_guard", {
+                p_project_key: projectKey,
+                p_provider: provider,
+                p_estimated_cost_usd: Number(estimatedCostUsd ?? 0),
+              });
+              return {
+                allowed: g?.allowed === true,
+                reason: typeof g?.reason === "string" ? g.reason : null,
+              };
+            }
+          : undefined,
         reserveBudget: async (req) => {
           const r = (await callNexusRpcRaw(db, "reserve_ai_call_budget", {
             p_workflow_id: workflowId,

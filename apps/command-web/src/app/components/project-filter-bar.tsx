@@ -17,6 +17,10 @@ export function ProjectFilterBar({
       ? `$${todayUtcSpendUsd.toFixed(4)}`
       : null;
 
+  const scopeParam = activeProject ? `project=${encodeURIComponent(activeProject)}&` : "";
+  const exportJsonHref = `/api/audit/export?${scopeParam}days=30&format=json`;
+  const exportCsvHref = `/api/audit/export?${scopeParam}days=30&format=csv`;
+
   return (
     <nav className="nexus-filter-strip" aria-label="Filter dashboard by project">
       <div className="nexus-filter-pills" role="tablist" aria-label="Projects">
@@ -37,12 +41,31 @@ export function ProjectFilterBar({
           );
         })}
       </div>
-      {spendText !== null && (
-        <div className="nexus-filter-spend mono">
-          Today (UTC): {spendText}
-          {typeof todayUtcCalls === "number" ? ` · ${todayUtcCalls} call${todayUtcCalls === 1 ? "" : "s"}` : ""}
+      <div className="nexus-filter-actions">
+        {spendText !== null && (
+          <div className="nexus-filter-spend mono">
+            Today (UTC): {spendText}
+            {typeof todayUtcCalls === "number" ? ` · ${todayUtcCalls} call${todayUtcCalls === 1 ? "" : "s"}` : ""}
+          </div>
+        )}
+        <div className="nexus-export-group" aria-label="Export sanitized audit bundle">
+          <span className="nexus-export-label">Export Audit</span>
+          <a
+            href={exportJsonHref}
+            className="nexus-export-link mono"
+            download
+          >
+            JSON
+          </a>
+          <a
+            href={exportCsvHref}
+            className="nexus-export-link mono"
+            download
+          >
+            CSV
+          </a>
         </div>
-      )}
+      </div>
     </nav>
   );
 }

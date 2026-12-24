@@ -236,11 +236,15 @@ export async function routeAiCall(params) {
   const systemPrompt = params.systemPrompt ? String(params.systemPrompt) : "";
   const maxOutputTokens = Math.min(Math.max(Math.trunc(Number(params.maxOutputTokens) || 1024), 1), 32_000);
 
+  const projectKey = params.projectKey ? String(params.projectKey).trim() : null;
+  const projectPolicyGuard = typeof params.projectPolicyGuard === "function" ? params.projectPolicyGuard : null;
+
   const trail = [];
   let attempts = 0;
   let lastFailure = null;
   let skippedCount = 0;
   const exhaustedProviders = new Set();
+  const blockedPolicyProviders = new Set();
 
   const chain = resolveChain(tier, params.routingChains);
   // Allow cycling through the chain if it is shorter than the retry cap.
@@ -251,10 +255,16 @@ export async function routeAiCall(params) {
     const entry = chain[cursor % chain.length];
     cursor += 1;
     const { provider, model } = entry;
-    if (exhaustedProviders.has(provider)) {
-      const hasViable = chain.some((e) => !exhaustedProviders.has(e.provider) && String(env[PROVIDER_ENV_VARS[e.provider]] ?? "").trim());
+    if (exhaustedProviders.has(provider) || blockedPolicyProviders.has(provider)) {
+      const hasViable = chain.some(
+        (e) =>
+          !exhaustedProviders.has(e.provider) &&
+          !blockedPolicyProviders.has(e.provider) &&
+          String(env[PROVIDER_ENV_VARS[e.provider]] ?? "").trim()
+      );
       if (!hasViable) {
-        return done("failed", lastFailure ?? "quota_exhausted", null, null, null);
+        const outcome = blockedPolicyProviders.size > 0 && exhaustedProviders.size === 0 ? "blocked" : "failed";
+        return done(outcome, lastFailure ?? (outcome === "blocked" ? "provider_not_allowed" : "quota_exhausted"), null, null, null);
       }
       continue;
     }
@@ -280,6 +290,59 @@ export async function routeAiCall(params) {
     const callStartedAt = params.startedAt ? new Date(params.startedAt) : new Date();
     const estInTokens = estimateTokensFromText(systemPrompt) + estimateTokensFromText(userPrompt);
     const estCostUsd = calculateCallCostUsd(model, estInTokens, maxOutputTokens, callStartedAt);
+
+    if (projectPolicyGuard) {
+      const guard = await projectPolicyGuard({
+        projectKey,
+        provider,
+        model,
+        tier,
+        estimatedCostUsd: estCostUsd,
+        startedAt: callStartedAt,
+      });
+      if (!guard || guard.allowed !== true) {
+        const guardReason = String(guard?.reason ?? "project_policy_denied");
+        lastFailure = guardReason;
+        const settled = await settleCall({
+          tier,
+          provider,
+          model,
+          status: "blocked_project_policy",
+          httpStatus: null,
+          latencyMs: 0,
+          failoverReason: guardReason,
+          inputTokens: 0,
+          outputTokens: 0,
+          estimated: false,
+          costUsd: 0,
+        });
+        trail.push({ provider, model, status: "blocked_project_policy", failoverReason: guardReason });
+        if (settled && settled.budget_paused) {
+          return done("budget_paused", settled.reason ?? guardReason, null, null, null);
+        }
+        const isProviderSpecific =
+          guardReason === "provider_not_allowed" ||
+          guardReason === "provider_not_allowed_for_project" ||
+          guardReason === "zdr_provider_blocked";
+        if (isProviderSpecific) {
+          blockedPolicyProviders.add(provider);
+          const hasViable = chain.some(
+            (e) =>
+              !exhaustedProviders.has(e.provider) &&
+              !blockedPolicyProviders.has(e.provider) &&
+              String(env[PROVIDER_ENV_VARS[e.provider]] ?? "").trim()
+          );
+          if (!hasViable) {
+            return done("blocked", guardReason, null, null, null);
+          }
+          continue;
+        }
+        const isBudgetCap =
+          guardReason.includes("cap") || guardReason.includes("budget");
+        return done(isBudgetCap ? "budget_paused" : "blocked", guardReason, null, null, null);
+      }
+    }
+
     const reservation = await reserveBudget({ tier, provider, model, estimatedCostUsd: estCostUsd, startedAt: callStartedAt });
     if (!reservation || reservation.allowed !== true) {
       const reason = reservation?.reason ?? "reserve_failed";

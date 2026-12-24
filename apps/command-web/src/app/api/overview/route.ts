@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   fetchNexusOverview,
   fetchProjectDashboardSummary,
+  fetchProjectRuntimePolicies,
   fetchWorkerAlerts,
 } from "@/lib/nexus-db";
 import { getOwnerSessionFromRequest } from "@/lib/owner-auth";
@@ -31,10 +32,11 @@ export async function GET(req: NextRequest) {
   }
 
   const projectKey = validation.projectKey;
-  const [overview, summary, alerts] = await Promise.all([
+  const [overview, summary, alerts, policies] = await Promise.all([
     fetchNexusOverview(),
     fetchProjectDashboardSummary(projectKey).catch(() => null),
     fetchWorkerAlerts(900).catch(() => []),
+    fetchProjectRuntimePolicies(projectKey).catch(() => []),
   ]);
 
   let filteredOverview = overview;
@@ -80,6 +82,7 @@ export async function GET(req: NextRequest) {
       summary,
       dashboard_summary: summary,
       alerts,
+      policies,
     },
     {
       status: overview.configured && !overview.error ? 200 : 503,

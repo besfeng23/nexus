@@ -1,6 +1,7 @@
-import { fetchControlPlaneHealth, fetchLatestWorkflowPlans, fetchNexusOverview, fetchProjectDashboardSummary, fetchSpendRoutingOverview, fetchWorkerAlerts, fetchWorkerFleetStatus, fetchWorkerHealth, getWorkerReadinessFlags } from "@/lib/nexus-db";
+import { fetchControlPlaneHealth, fetchLatestWorkflowPlans, fetchNexusOverview, fetchProjectDashboardSummary, fetchProjectRuntimePolicies, fetchSpendRoutingOverview, fetchWorkerAlerts, fetchWorkerFleetStatus, fetchWorkerHealth, getWorkerReadinessFlags } from "@/lib/nexus-db";
 import { validateProjectFilterKey } from "@/lib/project-filter.mjs";
 import { ProjectFilterBar } from "@/app/components/project-filter-bar";
+import { ProjectPolicyStrip } from "@/app/components/project-policy-strip";
 import { WorkerAlertBanner } from "@/app/components/worker-alert-banner";
 import { getOwnerSessionFromRequest } from "@/lib/owner-auth";
 import { ApprovalInbox } from "@/app/components/approval-inbox";
@@ -84,6 +85,7 @@ export default async function PandoraCommandPage({
     workerHealth,
     dashboardSummary,
     workerAlerts,
+    projectPolicies,
   ] =
     data.configured && !data.error
       ? await Promise.all([
@@ -94,8 +96,9 @@ export default async function PandoraCommandPage({
           fetchWorkerHealth("mbanatao").catch(() => null),
           fetchProjectDashboardSummary(activeProject).catch(() => null),
           fetchWorkerAlerts(900).catch(() => []),
+          fetchProjectRuntimePolicies(activeProject).catch(() => []),
         ])
-      : [[], null, null, null, null, null, []];
+      : [[], null, null, null, null, null, [], []];
 
   const activeProjectRow = activeProject
     ? data.projects.find((p) => p.project_key === activeProject) ?? null
@@ -210,6 +213,11 @@ export default async function PandoraCommandPage({
             todayUtcCalls={
               dashboardSummary ? Number(dashboardSummary.today_utc_calls ?? 0) : null
             }
+          />
+
+          <ProjectPolicyStrip
+            policies={projectPolicies}
+            activeProject={activeProject}
           />
 
           <WorkerAlertBanner alerts={workerAlerts} />

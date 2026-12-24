@@ -1492,3 +1492,229 @@ export async function fetchWorkerAlerts(
   const data = await res.json();
   return Array.isArray(data) ? (data as WorkerAlert[]) : [];
 }
+
+// ---------------------------------------------------------------------------
+// Phase 7 — Per-project runtime policies, budget guard & sanitized audit export
+// ---------------------------------------------------------------------------
+
+export interface ProjectRuntimePolicy {
+  project_id?: string;
+  project_key: string;
+  org_id?: string;
+  daily_spend_cap_usd: number;
+  per_call_cap_usd: number;
+  allowed_providers: string[];
+  zdr_required: boolean;
+  paused: boolean;
+  pause_reason: string | null;
+  updated_by?: string | null;
+  updated_at?: string | null;
+}
+
+export interface ProjectRuntimeGuardResult {
+  allowed: boolean;
+  reason: string | null;
+  project_key: string;
+  provider: string | null;
+  today_utc_spend_usd: number;
+  daily_spend_cap_usd: number;
+  per_call_cap_usd: number;
+  remaining_daily_usd: number;
+  allowed_providers: string[];
+  zdr_required: boolean;
+  paused: boolean;
+}
+
+export interface AuditExportBundle {
+  generated_at: string;
+  project_filter: string;
+  window_days: number;
+  row_limit: number;
+  row_count: number;
+  policies: ProjectRuntimePolicy[];
+  workflows: Array<{
+    id: string;
+    project_key: string;
+    title: string;
+    state: string;
+    requested_by: string;
+    spend_usd: number | null;
+    lease_retry_count: number | null;
+    dead_letter_reason: string | null;
+    created_at: string;
+    updated_at: string;
+  }>;
+  workflow_steps: Array<{
+    id: string;
+    workflow_id: string;
+    project_key: string;
+    step_index: number;
+    step_key: string;
+    capability_id: string;
+    state: string;
+    provider_model_used: string | null;
+    cost_usd: number | null;
+    started_at: string | null;
+    completed_at: string | null;
+    created_at: string;
+  }>;
+  ai_calls: Array<{
+    id: string;
+    workflow_id: string | null;
+    project_key: string;
+    tier: string;
+    provider_key: string | null;
+    model_id: string | null;
+    status: string;
+    http_status: number | null;
+    latency_ms: number | null;
+    failover_reason: string | null;
+    input_tokens: number | null;
+    output_tokens: number | null;
+    estimated: boolean | null;
+    cost_usd: number | null;
+    worker_id: string | null;
+    created_at: string;
+  }>;
+}
+
+export async function fetchProjectRuntimePolicies(
+  projectKey?: string | null
+): Promise<ProjectRuntimePolicy[]> {
+  const { url, key } = getConfig();
+  if (!url || !key) return [];
+
+  const bundle = await exportProjectAuditBundle({
+    projectKey: projectKey ?? null,
+    days: 1,
+    limit: 1,
+  }).catch(() => null);
+
+  if (!bundle || !Array.isArray(bundle.policies)) return [];
+  return bundle.policies.map((p) => ({
+    ...p,
+    daily_spend_cap_usd: Number(p.daily_spend_cap_usd ?? 0),
+    per_call_cap_usd: Number(p.per_call_cap_usd ?? 0),
+    allowed_providers: Array.isArray(p.allowed_providers) ? p.allowed_providers : [],
+    zdr_required: Boolean(p.zdr_required),
+    paused: Boolean(p.paused),
+    pause_reason: p.pause_reason ?? null,
+  }));
+}
+
+export async function checkProjectRuntimeGuard(input: {
+  projectKey: string;
+  provider: string;
+  estimatedCostUsd?: number;
+}): Promise<ProjectRuntimeGuardResult> {
+  const { url, key } = getConfig();
+  if (!url || !key) {
+    throw new Error("supabase_not_configured");
+  }
+
+  const res = await fetch(`${url}/rest/v1/rpc/check_project_runtime_guard`, {
+    method: "POST",
+    cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      "Content-Profile": "nexus",
+      "Accept-Profile": "nexus",
+    },
+    body: JSON.stringify({
+      p_project_key: input.projectKey,
+      p_provider: input.provider,
+      p_estimated_cost_usd: Number(input.estimatedCostUsd ?? 0),
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`check_project_runtime_guard_failed:${res.status}:${errText}`);
+  }
+
+  return (await res.json()) as ProjectRuntimeGuardResult;
+}
+
+export async function upsertProjectRuntimePolicy(input: {
+  projectKey: string;
+  dailySpendCapUsd: number;
+  perCallCapUsd: number;
+  allowedProviders: string[];
+  zdrRequired: boolean;
+  paused: boolean;
+  pauseReason: string | null;
+  actorUserId: string;
+  mfaVerified: boolean;
+}): Promise<ProjectRuntimePolicy> {
+  const { url, key } = getConfig();
+  if (!url || !key) {
+    throw new Error("supabase_not_configured");
+  }
+
+  const res = await fetch(`${url}/rest/v1/rpc/upsert_project_runtime_policy`, {
+    method: "POST",
+    cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      "Content-Profile": "nexus",
+      "Accept-Profile": "nexus",
+    },
+    body: JSON.stringify({
+      p_project_key: input.projectKey,
+      p_daily_spend_cap_usd: input.dailySpendCapUsd,
+      p_per_call_cap_usd: input.perCallCapUsd,
+      p_allowed_providers: input.allowedProviders,
+      p_zdr_required: input.zdrRequired,
+      p_paused: input.paused,
+      p_pause_reason: input.pauseReason,
+      p_actor_user_id: input.actorUserId,
+      p_mfa_verified: input.mfaVerified,
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`upsert_project_runtime_policy_failed:${res.status}:${errText}`);
+  }
+
+  return (await res.json()) as ProjectRuntimePolicy;
+}
+
+export async function exportProjectAuditBundle(input?: {
+  projectKey?: string | null;
+  days?: number;
+  limit?: number;
+}): Promise<AuditExportBundle> {
+  const { url, key } = getConfig();
+  if (!url || !key) {
+    throw new Error("supabase_not_configured");
+  }
+
+  const res = await fetch(`${url}/rest/v1/rpc/export_project_audit_bundle`, {
+    method: "POST",
+    cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      "Content-Profile": "nexus",
+      "Accept-Profile": "nexus",
+    },
+    body: JSON.stringify({
+      p_project_key: input?.projectKey ?? null,
+      p_days: input?.days ?? 30,
+      p_limit: input?.limit ?? 200,
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`export_project_audit_bundle_failed:${res.status}:${errText}`);
+  }
+
+  return (await res.json()) as AuditExportBundle;
+}

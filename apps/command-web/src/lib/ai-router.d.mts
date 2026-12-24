@@ -25,6 +25,15 @@ export declare function routeAiCall(params: {
   routingChains?: unknown; maxStepRetries?: number; env?: Record<string, string | undefined>;
   fetchImpl?: typeof fetch; timeoutMs?: number;
   startedAt?: Date | string | number;
+  projectKey?: string | null;
+  projectPolicyGuard?: (info: {
+    projectKey: string | null;
+    provider: ProviderKey;
+    model: string;
+    tier: Tier;
+    estimatedCostUsd: number;
+    startedAt: Date;
+  }) => Promise<{ allowed: boolean; reason?: string | null; [key: string]: unknown }>;
   reserveBudget: (info: { tier: string; provider?: string; model?: string; estimatedCostUsd?: number; startedAt?: Date }) => Promise<ReservationResult>;
   settleCall: (record: SettleRecord) => Promise<{ budget_paused?: boolean; reason?: string | null; [key: string]: unknown } | null | void>;
 }): Promise<RouteResult>;

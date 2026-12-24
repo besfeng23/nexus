@@ -1255,3 +1255,92 @@ tr:last-child td {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* Phase 7: Compact per-project runtime policy strip & Export Audit controls (390px overflow-free) */
+
+.nexus-filter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.65rem;
+  max-width: 100%;
+}
+
+.nexus-export-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-wrap: nowrap;
+  max-width: 100%;
+}
+
+.nexus-export-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #5c5347;
+  white-space: nowrap;
+}
+
+.nexus-export-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.48rem;
+  border-radius: 0.35rem;
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  color: #1f1b16;
+  background: #f3efe6;
+  border: 1px solid rgba(138, 123, 62, 0.38);
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.nexus-export-link:hover {
+  background: #1f1b16;
+  color: #fbf9f5;
+  border-color: #8a7b3e;
+}
+
+.nexus-policy-strip {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0 0 0.9rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.75rem;
+  background: #fbf9f5;
+  border: 1px solid rgba(138, 123, 62, 0.24);
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.nexus-policy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.55rem;
+  min-width: 0;
+}
+
+.nexus-policy-name {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #1f1b16;
+  white-space: nowrap;
+  min-width: 4.8rem;
+}
+
+.nexus-chip-zdr {
+  background: #eef4ec;
+  border-color: rgba(46, 107, 56, 0.35);
+  color: #1f4d28;
+  font-weight: 700;
+}
+
+.nexus-chip-paused {
+  background: #fdf4ee;
+  border-color: rgba(201, 111, 75, 0.45);
+  color: #7c2d12;
+  font-weight: 700;
+}

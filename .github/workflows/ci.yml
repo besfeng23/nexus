@@ -62,7 +62,18 @@ jobs:
 
       - name: Phase 5 dead-letter, pricing rollover & guardrail verification
         run: node scripts/phase5-verify.mjs
-          node scripts/phase6-verify.mjs
+
+      - name: Check Phase 6 verify script
+        run: node --check scripts/phase6-verify.mjs
+
+      - name: Phase 6 Nomothea onboarding, guardrails & project filters verification
+        run: node scripts/phase6-verify.mjs
+
+      - name: Check Phase 7 verify script
+        run: node --check scripts/phase7-verify.mjs
+
+      - name: Phase 7 project budgets, policy guard & audit export verification
+        run: node scripts/phase7-verify.mjs
 
       - name: Build command-web
         working-directory: apps/command-web
