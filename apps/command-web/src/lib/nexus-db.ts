@@ -896,3 +896,128 @@ export async function fetchAuditTimeline(workflowId: string): Promise<AuditTimel
 
   return (await res.json()) as AuditTimelineEntry[];
 }
+
+// Append-only additions for apps/command-web/src/lib/nexus-db.ts
+
+export interface ControlPlaneHealth {
+  db_ok: boolean;
+  rpc_count: number;
+  workflow_count: number;
+  pending_plan_count: number;
+  active_lease_count: number;
+}
+
+export interface WorkflowCostSummary {
+  workflow_id: string;
+  step_count: number;
+  completed_step_count: number;
+  failed_step_count: number;
+  total_cost_usd: number | string;
+  artifact_count: number;
+}
+
+export interface LatestWorkflowPlan {
+  workflow_id: string;
+  plan_id: string;
+  plan_version: number;
+  risk_tier: "low" | "medium" | "high" | "critical";
+  requires_mfa: boolean;
+  policy_version: string;
+  status: "pending" | "approved" | "superseded" | "rejected" | "executed";
+  plan_hash: string;
+}
+
+function getNexusRestConfig(): { baseUrl: string; serviceKey: string } {
+  const baseUrl = process.env.NEXUS_SUPABASE_URL?.trim();
+  const serviceKey = process.env.NEXUS_SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!baseUrl || !serviceKey) {
+    throw new Error("nexus_supabase_service_unconfigured");
+  }
+  return { baseUrl, serviceKey };
+}
+
+export async function fetchControlPlaneHealth(): Promise<ControlPlaneHealth> {
+  const { baseUrl, serviceKey } = getNexusRestConfig();
+  const res = await fetch(`${baseUrl}/rest/v1/rpc/get_control_plane_health`, {
+    method: "POST",
+    cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: serviceKey,
+      Authorization: `Bearer ${serviceKey}`,
+      "Content-Profile": "nexus",
+      "Accept-Profile": "nexus",
+    },
+    body: JSON.stringify({}),
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`get_control_plane_health_failed:${res.status}:${text}`);
+  }
+
+  const rows = (await res.json()) as ControlPlaneHealth[];
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error("get_control_plane_health_empty");
+  }
+  return rows[0];
+}
+
+export async function fetchWorkflowCostSummary(
+  workflowId: string
+): Promise<WorkflowCostSummary> {
+  const { baseUrl, serviceKey } = getNexusRestConfig();
+  const res = await fetch(`${baseUrl}/rest/v1/rpc/get_workflow_cost_summary`, {
+    method: "POST",
+    cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: serviceKey,
+      Authorization: `Bearer ${serviceKey}`,
+      "Content-Profile": "nexus",
+      "Accept-Profile": "nexus",
+    },
+    body: JSON.stringify({ p_workflow_id: workflowId }),
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`get_workflow_cost_summary_failed:${res.status}:${text}`);
+  }
+
+  const rows = (await res.json()) as WorkflowCostSummary[];
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return {
+      workflow_id: workflowId,
+      step_count: 0,
+      completed_step_count: 0,
+      failed_step_count: 0,
+      total_cost_usd: 0,
+      artifact_count: 0,
+    };
+  }
+  return rows[0];
+}
+
+export async function fetchLatestWorkflowPlans(): Promise<LatestWorkflowPlan[]> {
+  const { baseUrl, serviceKey } = getNexusRestConfig();
+  const res = await fetch(`${baseUrl}/rest/v1/rpc/list_latest_plans_for_workflows`, {
+    method: "POST",
+    cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: serviceKey,
+      Authorization: `Bearer ${serviceKey}`,
+      "Content-Profile": "nexus",
+      "Accept-Profile": "nexus",
+    },
+    body: JSON.stringify({}),
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`list_latest_plans_for_workflows_failed:${res.status}:${text}`);
+  }
+
+  return (await res.json()) as LatestWorkflowPlan[];
+}

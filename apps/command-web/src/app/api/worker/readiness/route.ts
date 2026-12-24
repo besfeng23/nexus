@@ -1,7 +1,13 @@
+// Replacement for apps/command-web/src/app/api/worker/readiness/route.ts
+
 import { createHash, timingSafeEqual } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getOwnerSessionFromRequest } from "@/lib/owner-auth";
-import { getWorkerReadinessFlags } from "@/lib/nexus-db";
+import {
+  fetchControlPlaneHealth,
+  getWorkerReadinessFlags,
+  type ControlPlaneHealth,
+} from "@/lib/nexus-db";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -44,10 +50,18 @@ export async function GET(req: NextRequest) {
 
   const flags = getWorkerReadinessFlags();
 
+  let dbHealth: ControlPlaneHealth | { db_ok: false; error: "db_check_failed" };
+  try {
+    dbHealth = await fetchControlPlaneHealth();
+  } catch {
+    dbHealth = { db_ok: false, error: "db_check_failed" };
+  }
+
   return NextResponse.json(
     {
       ok: true,
       ...flags,
+      db_health: dbHealth,
       endpoints: WORKER_ENDPOINTS,
       vercel_protection_bypass_note:
         "When Vercel Authentication SSO is enabled (deploymentType: all), external workers must also send the Vercel Protection Bypass header/cookie in addition to bearer auth.",

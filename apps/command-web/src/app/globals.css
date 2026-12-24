@@ -634,3 +634,73 @@ tr:last-child td {
   cursor: pointer;
   font-size: 0.78rem;
 }
+
+/* Append-only additions for apps/command-web/src/app/globals.css */
+
+.nexus-timeline-wrap {
+  margin-top: 0.5rem;
+}
+
+.nexus-timeline-toggle {
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 0.5rem;
+  padding: 0.35rem 0.65rem;
+  background: transparent;
+  cursor: pointer;
+  font-size: 0.8125rem;
+}
+
+.nexus-timeline-drawer {
+  margin-top: 0.5rem;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 0.625rem;
+  padding: 0.75rem;
+  display: grid;
+  gap: 0.625rem;
+}
+
+.nexus-timeline-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.nexus-cost-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  font-size: 0.8125rem;
+  padding: 0.5rem 0.625rem;
+  border-radius: 0.5rem;
+  background: rgba(148, 163, 184, 0.12);
+}
+
+.nexus-timeline-table-wrap {
+  overflow-x: auto;
+}
+
+.nexus-timeline-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+
+.nexus-timeline-table th,
+.nexus-timeline-table td {
+  text-align: left;
+  padding: 0.375rem 0.5rem;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.nexus-timeline-error {
+  margin: 0;
+  color: #dc2626;
+  font-size: 0.8125rem;
+}
+
+.nexus-timeline-empty {
+  margin: 0;
+  font-size: 0.8125rem;
+  opacity: 0.8;
+}

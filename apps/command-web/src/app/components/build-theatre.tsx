@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
+import { AuditTimelineDrawer } from "@/app/components/audit-timeline-drawer";
 import {
   submitNewWorkflowOrder,
   reviseWorkflowPlanAction,
@@ -8,6 +9,7 @@ import {
   type ReviseWorkflowPlanActionState,
 } from "@/app/actions/workflows";
 import type {
+  LatestWorkflowPlan,
   NexusEvidenceArtifact,
   NexusProject,
   NexusWorkflow,
@@ -171,13 +173,16 @@ export function BuildTheatre({
   steps,
   artifacts,
   ownerMfaVerified,
+  latestPlans = [],
 }: {
   projects: NexusProject[];
   workflows: NexusWorkflow[];
   steps: NexusWorkflowStep[];
   artifacts: NexusEvidenceArtifact[];
   ownerMfaVerified: boolean;
+  latestPlans?: LatestWorkflowPlan[];
 }) {
+  const latestPlanByWorkflow = new Map(latestPlans.map((lp) => [lp.workflow_id, lp]));
   const [state, formAction, isPending] = useActionState<
     WorkflowOrderResult | null,
     FormData
@@ -354,8 +359,13 @@ export function BuildTheatre({
 
                 <WorkflowLifecycleControls wf={wf} />
                 {wf.state !== "Completed" && wf.state !== "Cancelled" && (
-                  <RevisePlanControls workflowId={wf.id} />
+                  <RevisePlanControls
+                    workflowId={wf.id}
+                    defaultRiskTier={latestPlanByWorkflow.get(wf.id)?.risk_tier}
+                    defaultRequiresMfa={latestPlanByWorkflow.get(wf.id)?.requires_mfa}
+                  />
                 )}
+                <AuditTimelineDrawer workflowId={wf.id} workflowTitle={wf.title} />
 
                 {wfSteps.length > 0 && (
                   <div style={{ marginTop: "0.75rem" }}>

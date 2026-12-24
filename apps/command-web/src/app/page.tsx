@@ -1,4 +1,4 @@
-import { fetchNexusOverview, getWorkerReadinessFlags } from "@/lib/nexus-db";
+import { fetchLatestWorkflowPlans, fetchNexusOverview, getWorkerReadinessFlags } from "@/lib/nexus-db";
 import { getOwnerSessionFromRequest } from "@/lib/owner-auth";
 import { ApprovalInbox } from "@/app/components/approval-inbox";
 import { BuildTheatre } from "@/app/components/build-theatre";
@@ -59,6 +59,7 @@ export default async function PandoraCommandPage() {
   }
 
   const data = await fetchNexusOverview();
+  const latestPlans = data.configured && !data.error ? await fetchLatestWorkflowPlans().catch(() => []) : [];
   const chiefByProject = new Map(data.chiefs.map((c) => [c.project_id, c]));
   const modelsByProvider = new Map<string, typeof data.models>();
   for (const m of data.models) {
@@ -155,6 +156,7 @@ export default async function PandoraCommandPage() {
             steps={data.workflowSteps}
             artifacts={data.evidenceArtifacts}
             ownerMfaVerified={auth.session.mfaVerified}
+            latestPlans={latestPlans}
           />
 
           <section className="section">
