@@ -444,8 +444,9 @@ export function BuildTheatre({
                 </div>
 
                 <h3 className="card-title">{wf.title}</h3>
-                <div className="mono" style={{ marginTop: "0.3rem" }}>
-                  key: {wf.idempotency_key} · requested_by: {wf.requested_by}
+                <div className="nexus-meta-row" style={{ marginTop: "0.3rem" }}>
+                  <span className="nexus-meta-chip mono">key: {wf.idempotency_key}</span>
+                  <span className="nexus-meta-chip mono">requested_by: {wf.requested_by}</span>
                 </div>
                 {wf.current_plan_hash && (
                   <div className="mono" style={{ marginTop: "0.18rem" }}>

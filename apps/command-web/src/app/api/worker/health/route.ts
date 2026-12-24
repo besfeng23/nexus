@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getOwnerSessionFromRequest } from "@/lib/owner-auth";
-import { fetchWorkerHealth } from "@/lib/nexus-db";
+import { fetchWorkerAlerts, fetchWorkerHealth } from "@/lib/nexus-db";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -34,7 +34,11 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const health = await fetchWorkerHealth("mbanatao");
+  const [health, alerts] = await Promise.all([
+    fetchWorkerHealth("mbanatao"),
+    fetchWorkerAlerts(900).catch(() => []),
+  ]);
+
   if (!health) {
     return NextResponse.json(
       { ok: false, error: "worker_health_unavailable" },
@@ -43,7 +47,7 @@ export async function GET(req: NextRequest) {
   }
 
   return NextResponse.json(
-    { ok: true, health },
+    { ok: true, health, alerts },
     { status: 200, headers: NO_STORE }
   );
 }

@@ -1,4 +1,7 @@
-import { fetchControlPlaneHealth, fetchLatestWorkflowPlans, fetchNexusOverview, fetchSpendRoutingOverview, fetchWorkerFleetStatus, fetchWorkerHealth, getWorkerReadinessFlags } from "@/lib/nexus-db";
+import { fetchControlPlaneHealth, fetchLatestWorkflowPlans, fetchNexusOverview, fetchProjectDashboardSummary, fetchSpendRoutingOverview, fetchWorkerAlerts, fetchWorkerFleetStatus, fetchWorkerHealth, getWorkerReadinessFlags } from "@/lib/nexus-db";
+import { validateProjectFilterKey } from "@/lib/project-filter.mjs";
+import { ProjectFilterBar } from "@/app/components/project-filter-bar";
+import { WorkerAlertBanner } from "@/app/components/worker-alert-banner";
 import { getOwnerSessionFromRequest } from "@/lib/owner-auth";
 import { ApprovalInbox } from "@/app/components/approval-inbox";
 import { BuildTheatre } from "@/app/components/build-theatre";
@@ -23,7 +26,11 @@ function effectBadgeClass(effect: string) {
   return "badge badge-ok";
 }
 
-export default async function PandoraCommandPage() {
+export default async function PandoraCommandPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ project?: string | string[] }>;
+}) {
   const auth = await getOwnerSessionFromRequest();
 
   if (!auth.ok) {
@@ -61,8 +68,23 @@ export default async function PandoraCommandPage() {
     );
   }
 
+  const resolvedSearchParams = searchParams ? await searchParams : {};
+  const rawProjectParam = Array.isArray(resolvedSearchParams.project)
+    ? resolvedSearchParams.project[0]
+    : resolvedSearchParams.project;
+  const filterValidation = validateProjectFilterKey(rawProjectParam);
+  const activeProject = filterValidation.ok ? filterValidation.projectKey : null;
+
   const data = await fetchNexusOverview();
-  const [latestPlans, controlPlaneHealth, workerFleet, spendOverview, workerHealth] =
+  const [
+    latestPlans,
+    controlPlaneHealth,
+    workerFleet,
+    spendOverview,
+    workerHealth,
+    dashboardSummary,
+    workerAlerts,
+  ] =
     data.configured && !data.error
       ? await Promise.all([
           fetchLatestWorkflowPlans().catch(() => []),
@@ -70,8 +92,34 @@ export default async function PandoraCommandPage() {
           fetchWorkerFleetStatus("mbanatao").catch(() => null),
           fetchSpendRoutingOverview("mbanatao").catch(() => null),
           fetchWorkerHealth("mbanatao").catch(() => null),
+          fetchProjectDashboardSummary(activeProject).catch(() => null),
+          fetchWorkerAlerts(900).catch(() => []),
         ])
-      : [[], null, null, null, null];
+      : [[], null, null, null, null, null, []];
+
+  const activeProjectRow = activeProject
+    ? data.projects.find((p) => p.project_key === activeProject) ?? null
+    : null;
+  const filteredWorkflows = activeProjectRow
+    ? data.workflows.filter((w) => w.project_id === activeProjectRow.id)
+    : data.workflows;
+  const filteredWorkflowIds = new Set(filteredWorkflows.map((w) => w.id));
+  const filteredSteps = activeProjectRow
+    ? data.workflowSteps.filter((s) => filteredWorkflowIds.has(s.workflow_id))
+    : data.workflowSteps;
+  const filteredArtifacts = activeProjectRow
+    ? data.evidenceArtifacts.filter((a) => filteredWorkflowIds.has(a.workflow_id))
+    : data.evidenceArtifacts;
+  const filteredPendingPlans = activeProject
+    ? data.pendingPlans.filter((p) => p.project_key === activeProject)
+    : data.pendingPlans;
+  const filteredSpendOverview =
+    spendOverview && dashboardSummary && activeProject
+      ? {
+          ...spendOverview,
+          today_spend_usd: Number(dashboardSummary.today_utc_spend_usd ?? 0),
+        }
+      : spendOverview;
   const chiefByProject = new Map(data.chiefs.map((c) => [c.project_id, c]));
   const modelsByProvider = new Map<string, typeof data.models>();
   for (const m of data.models) {
@@ -154,8 +202,20 @@ export default async function PandoraCommandPage() {
 
       {data.configured && !data.error && (
         <>
+          <ProjectFilterBar
+            activeProject={activeProject}
+            todayUtcSpendUsd={
+              dashboardSummary ? Number(dashboardSummary.today_utc_spend_usd ?? 0) : null
+            }
+            todayUtcCalls={
+              dashboardSummary ? Number(dashboardSummary.today_utc_calls ?? 0) : null
+            }
+          />
+
+          <WorkerAlertBanner alerts={workerAlerts} />
+
           <ApprovalInbox
-            pendingPlans={data.pendingPlans}
+            pendingPlans={filteredPendingPlans}
             recentApprovals={data.recentApprovals}
             ownerMfaVerified={auth.session.mfaVerified}
           />
@@ -167,15 +227,15 @@ export default async function PandoraCommandPage() {
           <WorkerHeartbeatPanel fleet={workerFleet} health={workerHealth} />
 
           <AiRoutingSpendPanel
-            overview={spendOverview}
+            overview={filteredSpendOverview}
             ownerMfaVerified={auth.session.mfaVerified}
           />
 
           <BuildTheatre
             projects={data.projects}
-            workflows={data.workflows}
-            steps={data.workflowSteps}
-            artifacts={data.evidenceArtifacts}
+            workflows={filteredWorkflows}
+            steps={filteredSteps}
+            artifacts={filteredArtifacts}
             ownerMfaVerified={auth.session.mfaVerified}
             latestPlans={latestPlans}
           />

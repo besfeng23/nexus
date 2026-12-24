@@ -12,6 +12,10 @@ import {
   EUROBLEND_GUARDRAIL_RULE_ID,
   evaluateBrandGuardrails,
 } from "@/lib/brand-guardrails.mjs";
+import {
+  NOMOTHEA_PROJECT_KEY,
+  evaluateNomotheaGuardrails,
+} from "@/lib/nomothea-guardrails.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -108,6 +112,34 @@ function runSafeBuiltInCheck(
       output: {
         checked_project: projectKey ?? String(planBody.target_project || "unknown"),
         rule_id: guard.rule_id,
+        violations: guard.violations,
+        passed: guard.ok,
+      },
+    };
+  }
+
+  if (projectKey === NOMOTHEA_PROJECT_KEY) {
+    const guard = evaluateNomotheaGuardrails({
+      projectKey,
+      text: String(planBody.sample_copy || planBody.summary || planBody.prompt || ""),
+      payload: planBody,
+      citations: Array.isArray(planBody.citations) ? (planBody.citations as string[]) : undefined,
+      sources: Array.isArray(planBody.sources) ? (planBody.sources as string[]) : undefined,
+      auto_save_calendar: planBody.auto_save_calendar === true,
+      lawyer_approved: planBody.lawyer_approved === true,
+      unmasked_pii: planBody.unmasked_pii === true,
+      requireCitations: planBody.require_citations !== false,
+    });
+    return {
+      stepKey: "nomothea_guardrail_check",
+      capabilityId: "nexus.guardrail.nomothea_check",
+      passed: guard.ok,
+      blockedReason: guard.reason,
+      isEuroblendGuardrail: false,
+      isNomotheaGuardrail: true,
+      output: {
+        checked_project: projectKey,
+        rules_checked: guard.rules_checked,
         violations: guard.violations,
         passed: guard.ok,
       },
@@ -329,6 +361,8 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
         projectKey === "euroblend" &&
         planBody.guardrail_rule === EUROBLEND_GUARDRAIL_RULE_ID;
 
+      const wantsNomotheaGuardrail = projectKey === NOMOTHEA_PROJECT_KEY;
+
       let guardrailResult: ReturnType<typeof evaluateBrandGuardrails> | null = null;
       if (aiOk && wantsEuroblendGuardrail) {
         guardrailResult = evaluateBrandGuardrails({
@@ -336,6 +370,21 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
           text: aiRes.text ?? "",
           ruleId: EUROBLEND_GUARDRAIL_RULE_ID,
           requiredBrandTerms: getRequiredBrandTerms(planBody),
+        });
+      }
+
+      let nomotheaGuardrailResult: ReturnType<typeof evaluateNomotheaGuardrails> | null = null;
+      if (aiOk && wantsNomotheaGuardrail) {
+        nomotheaGuardrailResult = evaluateNomotheaGuardrails({
+          projectKey,
+          text: aiRes.text ?? "",
+          payload: planBody,
+          citations: Array.isArray(planBody.citations) ? (planBody.citations as string[]) : undefined,
+          sources: Array.isArray(planBody.sources) ? (planBody.sources as string[]) : undefined,
+          auto_save_calendar: planBody.auto_save_calendar === true,
+          lawyer_approved: planBody.lawyer_approved === true,
+          unmasked_pii: planBody.unmasked_pii === true,
+          requireCitations: planBody.require_citations !== false,
         });
       }
 
@@ -349,7 +398,12 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
         stepStatus = "Blocked";
         errorCode = guardrailResult.reason || "brand_guardrail_violation";
         errorMessage = "Euroblend EUR-BRD-001 brand guardrail violation.";
-      } else if (guardrailResult && guardrailResult.ok) {
+      } else if (nomotheaGuardrailResult && !nomotheaGuardrailResult.ok) {
+        targetState = "Blocked";
+        stepStatus = "Blocked";
+        errorCode = nomotheaGuardrailResult.reason || "nomothea_guardrail_violation";
+        errorMessage = "Nomothea guardrail violation (NOM-PRV-001 / NOM-LEG-001 / NOM-CIT-001).";
+      } else if ((guardrailResult && guardrailResult.ok) || (nomotheaGuardrailResult && nomotheaGuardrailResult.ok)) {
         targetState = "Completed";
         stepStatus = "Completed";
         errorCode = null;
@@ -413,15 +467,21 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
         .update(JSON.stringify({ workflow_id: workflowId, step: check.stepKey, output: check.output }))
         .digest("hex");
 
+      const isProjectGuardrail = Boolean(
+        check.isEuroblendGuardrail ||
+        ("isNomotheaGuardrail" in check && check.isNomotheaGuardrail)
+      );
       if (!check.passed) {
-        targetState = check.isEuroblendGuardrail ? "Blocked" : "Failed";
-        stepStatus = check.isEuroblendGuardrail ? "Blocked" : "Failed";
+        targetState = isProjectGuardrail ? "Blocked" : "Failed";
+        stepStatus = isProjectGuardrail ? "Blocked" : "Failed";
         errorCode = check.blockedReason || "guardrail_check_failed";
         errorMessage = check.isEuroblendGuardrail
           ? "Euroblend EUR-BRD-001 brand guardrail violation."
-          : "Built-in guardrail check failed.";
+          : isProjectGuardrail
+            ? "Nomothea guardrail violation (NOM-PRV-001 / NOM-LEG-001 / NOM-CIT-001)."
+            : "Built-in guardrail check failed.";
       } else {
-        targetState = check.isEuroblendGuardrail ? "Completed" : "Verifying";
+        targetState = isProjectGuardrail ? "Completed" : "Verifying";
         stepStatus = "Completed";
         errorCode = null;
         errorMessage = null;

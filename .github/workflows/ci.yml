@@ -62,6 +62,7 @@ jobs:
 
       - name: Phase 5 dead-letter, pricing rollover & guardrail verification
         run: node scripts/phase5-verify.mjs
+          node scripts/phase6-verify.mjs
 
       - name: Build command-web
         working-directory: apps/command-web

@@ -1391,3 +1391,104 @@ export async function retryDeadLetterWorkflow(params: {
     }
   );
 }
+
+
+// Phase 6: Project-filtered dashboard summary & worker alert RPCs
+
+export interface ProjectDashboardSummary {
+  project_key: string | null;
+  project_filter: string;
+  projects: Array<{
+    project_key: string;
+    display_name: string;
+    status: string;
+  }>;
+  workflow_counts: {
+    total: number;
+    awaiting_approval: number;
+    authorized: number;
+    running: number;
+    paused: number;
+    blocked: number;
+    escalated: number;
+    verifying: number;
+    completed: number;
+    failed: number;
+    cancelled: number;
+    dead_lettered: number;
+  };
+  today_utc_spend_usd: number;
+  today_utc_calls: number;
+  active_leases: number;
+  budget_paused_count: number;
+}
+
+export interface WorkerAlert {
+  code:
+    | "dead_letter_present"
+    | "budget_paused_present"
+    | "worker_stale"
+    | "provider_quota_exhausted"
+    | string;
+  severity: "high" | "medium" | "info" | string;
+  count: number;
+  message: string;
+}
+
+export async function fetchProjectDashboardSummary(
+  projectKey?: string | null
+): Promise<ProjectDashboardSummary | null> {
+  const { url, key } = getConfig();
+  if (!url || !key) return null;
+
+  const res = await fetch(`${url}/rest/v1/rpc/get_project_dashboard_summary`, {
+    method: "POST",
+    cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      "Content-Profile": "nexus",
+      "Accept-Profile": "nexus",
+    },
+    body: JSON.stringify({
+      p_project_key: projectKey ?? null,
+    }),
+  });
+
+  if (!res.ok) {
+    return null;
+  }
+
+  const data = (await res.json()) as ProjectDashboardSummary | null;
+  return data && typeof data === "object" ? data : null;
+}
+
+export async function fetchWorkerAlerts(
+  staleAfterSeconds = 900
+): Promise<WorkerAlert[]> {
+  const { url, key } = getConfig();
+  if (!url || !key) return [];
+
+  const res = await fetch(`${url}/rest/v1/rpc/get_worker_alerts`, {
+    method: "POST",
+    cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      "Content-Profile": "nexus",
+      "Accept-Profile": "nexus",
+    },
+    body: JSON.stringify({
+      p_stale_after_seconds: staleAfterSeconds,
+    }),
+  });
+
+  if (!res.ok) {
+    return [];
+  }
+
+  const data = await res.json();
+  return Array.isArray(data) ? (data as WorkerAlert[]) : [];
+}

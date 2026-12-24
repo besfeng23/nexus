@@ -1115,3 +1115,143 @@ tr:last-child td {
     width: 100%;
   }
 }
+
+
+/* Phase 6: .nexus-meta-chip (390px requested_by wrap fix), project filter pill strip, conditional alert banner */
+
+.nexus-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+  min-width: 0;
+}
+
+.nexus-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  flex-shrink: 0;
+  padding: 0.14rem 0.45rem;
+  border-radius: 0.35rem;
+  background: #f3efe6;
+  border: 1px solid rgba(138, 123, 62, 0.25);
+  color: #1f1b16;
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+
+.nexus-filter-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  margin: 0.75rem 0 1rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.75rem;
+  background: #fbf9f5;
+  border: 1px solid rgba(138, 123, 62, 0.28);
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.nexus-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 100%;
+}
+
+.nexus-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  color: #1f1b16;
+  background: #f3efe6;
+  border: 1px solid rgba(31, 27, 22, 0.14);
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.nexus-filter-pill:hover {
+  border-color: #8a7b3e;
+}
+
+.nexus-filter-pill-active {
+  background: #1f1b16;
+  color: #fbf9f5;
+  border-color: #8a7b3e;
+}
+
+.nexus-filter-spend {
+  font-size: 0.78rem;
+  color: #5c5347;
+  white-space: nowrap;
+}
+
+.nexus-alert-banner {
+  margin: 0 0 1rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: 0.75rem;
+  background: #fdf4ee;
+  border: 1px solid #c96f4b;
+  color: #5a2512;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.nexus-alert-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.35rem;
+}
+
+.nexus-alert-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.nexus-alert-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.3rem;
+}
+
+.nexus-alert-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+  font-size: 0.8rem;
+}
+
+.nexus-alert-code {
+  padding: 0.1rem 0.4rem;
+  border-radius: 0.3rem;
+  background: rgba(201, 111, 75, 0.16);
+  font-size: 0.74rem;
+  white-space: nowrap;
+}
+
+.nexus-alert-count {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.nexus-alert-msg {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
