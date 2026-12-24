@@ -5,23 +5,29 @@ import {
   toggleWorkerKillSwitchAction,
   type ToggleKillSwitchState,
 } from "@/app/actions/workflows";
-import type { WorkerFleetStatus } from "@/lib/nexus-db";
+import type { WorkerFleetStatus, WorkerHealth } from "@/lib/nexus-db";
 
 interface WorkerHeartbeatPanelProps {
   fleet: WorkerFleetStatus | null;
+  health?: WorkerHealth | null;
 }
 
 const INITIAL_STATE: ToggleKillSwitchState = { ok: false };
 const STALE_MS = 15 * 60 * 1000;
 
-function isWorkerFresh(lastSeenAt: string, nowMs: number | null): boolean {
-  if (nowMs === null) return true;
+function isWorkerFresh(
+  lastSeenAt: string,
+  nowMs: number | null,
+  serverIsStale?: boolean
+): boolean {
+  if (serverIsStale === true) return false;
+  if (nowMs === null) return serverIsStale === false;
   const ts = Date.parse(lastSeenAt);
   if (Number.isNaN(ts)) return false;
   return nowMs - ts <= STALE_MS;
 }
 
-export function WorkerHeartbeatPanel({ fleet }: WorkerHeartbeatPanelProps) {
+export function WorkerHeartbeatPanel({ fleet, health }: WorkerHeartbeatPanelProps) {
   const [state, formAction, isPending] = useActionState(
     toggleWorkerKillSwitchAction,
     INITIAL_STATE
@@ -30,10 +36,19 @@ export function WorkerHeartbeatPanel({ fleet }: WorkerHeartbeatPanelProps) {
 
   useEffect(() => {
     setNowMs(Date.now());
-  }, [fleet]);
+  }, [fleet, health]);
 
-  const paused = fleet?.worker_pickup_paused ?? false;
-  const workers = fleet?.workers ?? [];
+  const paused = health?.worker_pickup_paused ?? fleet?.worker_pickup_paused ?? false;
+  const healthWorkers = health?.workers ?? [];
+  const fleetWorkers = fleet?.workers ?? [];
+  const workers =
+    healthWorkers.length > 0
+      ? healthWorkers
+      : fleetWorkers.map((w) => ({
+          ...w,
+          age_seconds: null as number | null,
+          is_stale: undefined as boolean | undefined,
+        }));
 
   return (
     <section className="nexus-fleet-card" aria-label="Worker Heartbeat and Kill Switch">
@@ -48,7 +63,7 @@ export function WorkerHeartbeatPanel({ fleet }: WorkerHeartbeatPanelProps) {
         </div>
 
         <form action={formAction} className="nexus-killswitch-form">
-          <input type="hidden" name="org_id" value={fleet?.org_id ?? "mbanatao"} />
+          <input type="hidden" name="org_id" value={fleet?.org_id ?? health?.org_id ?? "mbanatao"} />
           <input type="hidden" name="paused" value={paused ? "false" : "true"} />
           {!paused ? (
             <input
@@ -72,6 +87,27 @@ export function WorkerHeartbeatPanel({ fleet }: WorkerHeartbeatPanelProps) {
         </form>
       </div>
 
+      {health ? (
+        <dl className="nexus-queue-strip" aria-label="Worker queue and lease metrics">
+          <div className="nexus-queue-stat">
+            <dt>Queue (Authorized)</dt>
+            <dd>{health.queue_depth}</dd>
+          </div>
+          <div className="nexus-queue-stat">
+            <dt>Active leases</dt>
+            <dd>{health.active_leases}</dd>
+          </div>
+          <div className="nexus-queue-stat">
+            <dt>Expired leases</dt>
+            <dd>{health.expired_leases}</dd>
+          </div>
+          <div className="nexus-queue-stat">
+            <dt>Budget paused</dt>
+            <dd>{health.budget_paused_count}</dd>
+          </div>
+        </dl>
+      ) : null}
+
       {state.message ? (
         <p className="nexus-status-banner" role="status">
           {state.message}
@@ -91,7 +127,7 @@ export function WorkerHeartbeatPanel({ fleet }: WorkerHeartbeatPanelProps) {
       ) : (
         <ul className="nexus-fleet-list">
           {workers.map((w) => {
-            const fresh = isWorkerFresh(w.last_seen_at, nowMs);
+            const fresh = isWorkerFresh(w.last_seen_at, nowMs, w.is_stale);
             return (
               <li key={w.worker_id} className="nexus-fleet-row">
                 <div>

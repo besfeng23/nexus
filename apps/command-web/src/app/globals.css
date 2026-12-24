@@ -1009,3 +1009,43 @@ tr:last-child td {
 }
 
 .nexus-spend-order-input { width: 100%; margin-bottom: 0.4rem; }
+
+/* Phase 4 UI polish: inline spend call count & compact worker queue stats */
+.nexus-spend-calls {
+  white-space: nowrap;
+  font-size: 0.78rem;
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+
+.nexus-queue-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+  padding: 0;
+}
+
+.nexus-queue-stat {
+  padding: 0.45rem 0.6rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-sand);
+  background: var(--bg-ivory);
+}
+
+.nexus-queue-stat dt {
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+}
+
+.nexus-queue-stat dd {
+  margin: 0.15rem 0 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+@media (max-width: 640px) {
+  .nexus-queue-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

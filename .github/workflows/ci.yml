@@ -50,6 +50,12 @@ jobs:
       - name: Phase 3 routing & spend verification (mock mode, zero spend)
         run: node scripts/phase3-verify.mjs
 
+      - name: Check Phase 4 verify script
+        run: node --check scripts/phase4-verify.mjs
+
+      - name: Phase 4 observability & cron verification
+        run: node scripts/phase4-verify.mjs
+
       - name: Build command-web
         working-directory: apps/command-web
         run: pnpm build

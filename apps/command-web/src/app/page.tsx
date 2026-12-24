@@ -1,4 +1,4 @@
-import { fetchControlPlaneHealth, fetchLatestWorkflowPlans, fetchNexusOverview, fetchSpendRoutingOverview, fetchWorkerFleetStatus, getWorkerReadinessFlags } from "@/lib/nexus-db";
+import { fetchControlPlaneHealth, fetchLatestWorkflowPlans, fetchNexusOverview, fetchSpendRoutingOverview, fetchWorkerFleetStatus, fetchWorkerHealth, getWorkerReadinessFlags } from "@/lib/nexus-db";
 import { getOwnerSessionFromRequest } from "@/lib/owner-auth";
 import { ApprovalInbox } from "@/app/components/approval-inbox";
 import { BuildTheatre } from "@/app/components/build-theatre";
@@ -62,15 +62,16 @@ export default async function PandoraCommandPage() {
   }
 
   const data = await fetchNexusOverview();
-  const [latestPlans, controlPlaneHealth, workerFleet, spendOverview] =
+  const [latestPlans, controlPlaneHealth, workerFleet, spendOverview, workerHealth] =
     data.configured && !data.error
       ? await Promise.all([
           fetchLatestWorkflowPlans().catch(() => []),
           fetchControlPlaneHealth().catch(() => null),
           fetchWorkerFleetStatus("mbanatao").catch(() => null),
           fetchSpendRoutingOverview("mbanatao").catch(() => null),
+          fetchWorkerHealth("mbanatao").catch(() => null),
         ])
-      : [[], null, null, null];
+      : [[], null, null, null, null];
   const chiefByProject = new Map(data.chiefs.map((c) => [c.project_id, c]));
   const modelsByProvider = new Map<string, typeof data.models>();
   for (const m of data.models) {
@@ -163,7 +164,7 @@ export default async function PandoraCommandPage() {
 
           <WorkerReadinessCard readiness={getWorkerReadinessFlags()} />
 
-          <WorkerHeartbeatPanel fleet={workerFleet} />
+          <WorkerHeartbeatPanel fleet={workerFleet} health={workerHealth} />
 
           <AiRoutingSpendPanel
             overview={spendOverview}

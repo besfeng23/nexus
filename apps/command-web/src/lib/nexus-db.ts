@@ -1293,3 +1293,41 @@ export async function reserveAiCallBudget(params: {
 export async function settleAiCall(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
   return callNexusRpc<Record<string, unknown>>("settle_ai_call", payload);
 }
+
+// --- Phase 4 surgical additions (append-only): worker observability health ---
+
+export interface WorkerHealthWorker {
+  worker_id: string;
+  status: string;
+  last_seen_at: string;
+  active_workflow_id: string | null;
+  last_error: string | null;
+  age_seconds: number;
+  is_stale: boolean;
+}
+
+export interface WorkerHealth {
+  org_id: string;
+  checked_at: string;
+  worker_pickup_paused: boolean;
+  spend_paused: boolean;
+  spend_pause_reason: string | null;
+  queue_depth: number;
+  active_workflows: number;
+  budget_paused_count: number;
+  active_leases: number;
+  expired_leases: number;
+  workers: WorkerHealthWorker[];
+  today_spend_usd: number;
+  max_daily_spend_usd: number;
+  spend_date_utc: string;
+  recent_cron_http_errors?: number;
+}
+
+export async function fetchWorkerHealth(orgId = "mbanatao"): Promise<WorkerHealth | null> {
+  try {
+    return await callNexusRpc<WorkerHealth>("get_worker_health", { p_org_id: orgId });
+  } catch {
+    return null;
+  }
+}

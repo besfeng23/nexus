@@ -111,7 +111,7 @@ export function AiRoutingSpendPanel({ overview, ownerMfaVerified }: AiRoutingSpe
             <div key={p} className="nexus-spend-provider">
               <dt>{PROVIDER_LABEL[p]}</dt>
               <dd>
-                {usd(row?.spend_usd)} <span className="nexus-fleet-meta">· {row?.call_count ?? 0} calls</span>
+                {usd(row?.spend_usd)} <span className="nexus-spend-calls">· {row?.call_count ?? 0} calls</span>
               </dd>
             </div>
           );

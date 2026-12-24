@@ -1,8 +1,9 @@
 name: Nexus Background Worker
 
+# GitHub Actions backup trigger (every 15 min) alongside daily Vercel Hobby Cron (0 0 * * *).
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "*/15 * * * *"
   workflow_dispatch:
 
 concurrency:
