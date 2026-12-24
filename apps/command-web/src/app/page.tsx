@@ -14,9 +14,10 @@ export default function CommandHomePage() {
       <section style={{ background: "var(--nexus-stone)", border: "1px solid var(--nexus-border)", borderRadius: 10, padding: 20 }}>
         <h2 style={{ margin: "0 0 8px", fontSize: 20 }}>Approval Inbox</h2>
         <p style={{ margin: 0, fontSize: 14, opacity: 0.85 }}>
-          No live plans loaded yet. Connect this view to Sydney{" "}
+          Sydney schema <code className="mono">nexus</code> (13 tables, <code className="mono">FORCE RLS</code>) is live.
+          Wire Supabase env vars to stream live rows from{" "}
           <code className="mono">nexus.execution_plans</code> and{" "}
-          <code className="mono">nexus.approvals</code> after the additive migration is approved.
+          <code className="mono">nexus.approvals</code>.
         </p>
       </section>
     </main>
