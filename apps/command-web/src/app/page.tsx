@@ -1,25 +1,222 @@
-export default function CommandHomePage() {
+import { fetchNexusOverview } from "@/lib/nexus-db";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+function effectBadgeClass(effect: string) {
+  if (effect === "deny") return "badge badge-deny";
+  if (effect === "require_mfa" || effect === "require_approval")
+    return "badge badge-warn";
+  return "badge badge-ok";
+}
+
+export default async function PandoraCommandPage() {
+  const data = await fetchNexusOverview();
+  const chiefByProject = new Map(data.chiefs.map((c) => [c.project_id, c]));
+  const modelsByProvider = new Map<string, typeof data.models>();
+  for (const m of data.models) {
+    const existing = modelsByProvider.get(m.provider_id) ?? [];
+    existing.push(m);
+    modelsByProvider.set(m.provider_id, existing);
+  }
+  const projectKeyById = new Map(data.projects.map((p) => [p.id, p.project_key]));
+
   return (
-    <main style={{ maxWidth: 960, margin: "0 auto", padding: "32px 20px" }}>
-      <header style={{ borderBottom: "1px solid var(--nexus-border)", paddingBottom: 20, marginBottom: 28 }}>
-        <p style={{ margin: 0, fontSize: 12, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--nexus-olive-gold)" }}>
-          Nexus Control Plane
-        </p>
-        <h1 style={{ margin: "6px 0 8px", fontSize: 32 }}>Pandora Command</h1>
-        <p style={{ margin: 0, fontSize: 15, opacity: 0.8 }}>
-          Hash-bound approvals, constitution governance, and live workflow state.
-        </p>
+    <main className="nexus-shell">
+      <header className="nexus-header">
+        <div>
+          <p className="nexus-eyebrow">Pandora Command · Nexus Control Plane</p>
+          <h1 className="nexus-title">Governance & Orchestration</h1>
+          <p className="nexus-subtitle">
+            Sydney <code>nexus</code> schema · Force RLS · Zero AWS · Canonical
+            Memory mediated
+          </p>
+        </div>
+        <div className="nexus-status-pill">
+          <span
+            className={`dot ${
+              data.configured && !data.error ? "dot-ok" : "dot-warn"
+            }`}
+          />
+          {data.configured && !data.error
+            ? "Live Readback"
+            : data.configured
+              ? "Readback Error"
+              : "Awaiting Env Vars"}
+        </div>
       </header>
 
-      <section style={{ background: "var(--nexus-stone)", border: "1px solid var(--nexus-border)", borderRadius: 10, padding: 20 }}>
-        <h2 style={{ margin: "0 0 8px", fontSize: 20 }}>Approval Inbox</h2>
-        <p style={{ margin: 0, fontSize: 14, opacity: 0.85 }}>
-          Sydney schema <code className="mono">nexus</code> (13 tables, <code className="mono">FORCE RLS</code>) is live.
-          Wire Supabase env vars to stream live rows from{" "}
-          <code className="mono">nexus.execution_plans</code> and{" "}
-          <code className="mono">nexus.approvals</code>.
-        </p>
+      {(!data.configured || data.error) && (
+        <div className="banner">
+          <strong>Live database readback is not active yet.</strong>{" "}
+          {data.error} Add <code>NEXUS_SUPABASE_URL</code> and{" "}
+          <code>NEXUS_SUPABASE_SERVICE_ROLE_KEY</code> in Vercel project{" "}
+          <code>mbanatao/nexus</code> environment variables (Production) and
+          redeploy. No mock or placeholder rows are shown.
+        </div>
+      )}
+
+      <section className="kpi-grid" aria-label="Live counts">
+        <div className="kpi-card">
+          <div className="kpi-label">Pilot Projects</div>
+          <div className="kpi-value">{data.configured ? data.counts.projects : "—"}</div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-label">Chiefs of Staff</div>
+          <div className="kpi-value">{data.configured ? data.counts.chiefs : "—"}</div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-label">LLM Providers</div>
+          <div className="kpi-value">{data.configured ? data.counts.providers : "—"}</div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-label">Models</div>
+          <div className="kpi-value">{data.configured ? data.counts.models : "—"}</div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-label">Policy Rules</div>
+          <div className="kpi-value">{data.configured ? data.counts.policyRules : "—"}</div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-label">Pending Approvals</div>
+          <div className="kpi-value">
+            {data.configured ? data.counts.pendingApprovals : "—"}
+          </div>
+        </div>
       </section>
+
+      {data.configured && !data.error && (
+        <>
+          <section className="section">
+            <h2 className="section-title">Active Pilot Projects</h2>
+            <div className="card-grid">
+              {data.projects.map((p) => {
+                const chief = chiefByProject.get(p.id);
+                return (
+                  <article className="card" key={p.id}>
+                    <h3 className="card-title">{p.display_name}</h3>
+                    <div className="mono">{p.project_key}</div>
+                    <div className="meta-row">
+                      <span className="badge badge-ok">{p.status}</span>
+                      <span className="badge">Tier: {p.sensitivity_tier}</span>
+                      {p.is_pilot && <span className="badge">V1 Pilot</span>}
+                      {p.zdr_required && <span className="badge">ZDR Required</span>}
+                    </div>
+                    <p style={{ margin: "0.75rem 0 0", fontSize: "0.86rem" }}>
+                      <strong>Chief:</strong>{" "}
+                      {chief
+                        ? `${chief.display_name} (${chief.chief_key}, max ${chief.max_plan_risk})`
+                        : "Unassigned"}
+                    </p>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="section">
+            <h2 className="section-title">
+              Active Constitution{" "}
+              {data.activeConstitution ? `v${data.activeConstitution.version}` : ""}
+            </h2>
+            {data.activeConstitution ? (
+              <div className="card" style={{ marginBottom: "1rem" }}>
+                <div className="meta-row" style={{ marginTop: 0 }}>
+                  <span className="badge badge-ok">
+                    {data.activeConstitution.status}
+                  </span>
+                  <span className="badge">
+                    Activated by {data.activeConstitution.activated_by ?? "owner"}
+                  </span>
+                </div>
+                <div className="mono" style={{ marginTop: "0.5rem" }}>
+                  sha256: {data.activeConstitution.content_sha256}
+                </div>
+              </div>
+            ) : null}
+
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Rule</th>
+                    <th>Scope</th>
+                    <th>Layer</th>
+                    <th>Effect</th>
+                    <th>Capability</th>
+                    <th>Rationale</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.policyRules.map((rule) => (
+                    <tr key={rule.id}>
+                      <td className="mono">{rule.rule_key}</td>
+                      <td>
+                        {rule.project_id
+                          ? projectKeyById.get(rule.project_id) ?? "project"
+                          : "global"}
+                      </td>
+                      <td>{rule.precedence_layer}</td>
+                      <td>
+                        <span className={effectBadgeClass(rule.effect)}>
+                          {rule.effect}
+                        </span>
+                      </td>
+                      <td className="mono">{rule.capability_pattern}</td>
+                      <td>{rule.rationale}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section className="section">
+            <h2 className="section-title">Multi-Provider Model Registry</h2>
+            <div className="card-grid">
+              {data.providers.map((prov) => {
+                const models = modelsByProvider.get(prov.id) ?? [];
+                return (
+                  <article className="card" key={prov.id}>
+                    <h3 className="card-title">{prov.display_name}</h3>
+                    <div className="mono">
+                      {prov.provider_key} · vault:{prov.vault_secret_name}
+                    </div>
+                    <div className="meta-row">
+                      <span
+                        className={`badge ${
+                          prov.enabled ? "badge-ok" : "badge-warn"
+                        }`}
+                      >
+                        {prov.enabled ? "enabled" : "disabled"}
+                      </span>
+                      <span className="badge">circuit: {prov.circuit_state}</span>
+                    </div>
+                    <ul
+                      style={{
+                        margin: "0.75rem 0 0",
+                        paddingLeft: "1.1rem",
+                        fontSize: "0.84rem",
+                      }}
+                    >
+                      {models.map((m) => (
+                        <li key={m.id}>
+                          <code>{m.model_id}</code> ({m.display_name})
+                        </li>
+                      ))}
+                    </ul>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        </>
+      )}
+
+      <footer className="nexus-footer">
+        <span>nexus.sincera.chat · Vercel mbanatao/nexus</span>
+        <span>Updated: {data.fetchedAt}</span>
+      </footer>
     </main>
   );
 }
