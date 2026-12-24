@@ -689,3 +689,75 @@ export async function createWorkflowWithPlan(
     message: `Draft plan queued in Approval Inbox (sha256: ${(rpcJson.plan_hash ?? input.planHash).slice(0, 12)}…).`,
   };
 }
+
+export interface OwnerTransitionInput {
+  workflowId: string;
+  targetState: "Paused" | "Cancelled" | "Authorized";
+  owner: VerifiedOwnerSession;
+}
+
+export async function ownerTransitionWorkflow(
+  input: OwnerTransitionInput
+): Promise<WorkflowOrderResult> {
+  const { url, key } = getConfig();
+  if (!url || !key) {
+    return {
+      ok: false,
+      message: "Missing NEXUS_SUPABASE_URL or NEXUS_SUPABASE_SERVICE_ROLE_KEY.",
+    };
+  }
+
+  const rpcRes = await fetch(
+    `${url}/rest/v1/rpc/owner_transition_workflow`,
+    {
+      method: "POST",
+      headers: {
+        apikey: key,
+        Authorization: `Bearer ${key}`,
+        "Content-Profile": "nexus",
+        "Accept-Profile": "nexus",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        p_workflow_id: input.workflowId,
+        p_target_state: input.targetState,
+        p_actor_user_id: input.owner.email || input.owner.userId,
+        p_mfa_verified: input.owner.mfaVerified,
+        p_mfa_amr: input.owner.mfaAmr,
+      }),
+      cache: "no-store",
+    }
+  );
+
+  if (!rpcRes.ok) {
+    const errText = await rpcRes.text();
+    if (rpcRes.status === 404 || errText.includes("PGRST202")) {
+      return {
+        ok: false,
+        message:
+          "RPC nexus.owner_transition_workflow is not deployed yet. Apply sql/005_execution_worker_ledger.sql first.",
+      };
+    }
+    if (rpcRes.status === 403 || errText.includes("42501")) {
+      return {
+        ok: false,
+        message:
+          "Transition blocked: resuming requires an approved plan matching current_plan_hash (and AAL2 MFA if flagged).",
+      };
+    }
+    return {
+      ok: false,
+      message: `Lifecycle transition RPC failed (HTTP ${rpcRes.status}).`,
+    };
+  }
+
+  const rpcJson = (await rpcRes.json()) as {
+    previous_state?: string;
+    state?: string;
+  };
+
+  return {
+    ok: true,
+    message: `Workflow transitioned ${rpcJson.previous_state ?? ""} → ${rpcJson.state ?? input.targetState}.`,
+  };
+}

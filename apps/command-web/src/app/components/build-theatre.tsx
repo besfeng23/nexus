@@ -1,7 +1,10 @@
 "use client";
 
 import { useActionState } from "react";
-import { submitNewWorkflowOrder } from "@/app/actions/workflows";
+import {
+  submitNewWorkflowOrder,
+  transitionWorkflowAction,
+} from "@/app/actions/workflows";
 import type {
   NexusEvidenceArtifact,
   NexusProject,
@@ -16,6 +19,67 @@ function stateBadgeClass(state: string): string {
   if (s === "failed" || s === "cancelled" || s === "blocked")
     return "badge badge-deny";
   return "badge badge-warn";
+}
+
+function WorkflowLifecycleControls({ wf }: { wf: NexusWorkflow }) {
+  const [state, formAction, isPending] = useActionState<
+    WorkflowOrderResult | null,
+    FormData
+  >(transitionWorkflowAction, null);
+
+  const isTerminal = wf.state === "Completed" || wf.state === "Cancelled";
+  if (isTerminal) return null;
+
+  const canPause = wf.state !== "Paused";
+  const canResume = wf.state === "Paused";
+
+  return (
+    <div style={{ marginTop: "0.65rem" }}>
+      <form action={formAction} className="lifecycle-actions">
+        <input type="hidden" name="workflowId" value={wf.id} />
+        {canPause && (
+          <button
+            type="submit"
+            name="targetState"
+            value="Paused"
+            className="btn-lifecycle"
+            disabled={isPending}
+          >
+            Pause
+          </button>
+        )}
+        {canResume && (
+          <button
+            type="submit"
+            name="targetState"
+            value="Authorized"
+            className="btn-lifecycle btn-lifecycle-resume"
+            disabled={isPending}
+          >
+            Resume
+          </button>
+        )}
+        <button
+          type="submit"
+          name="targetState"
+          value="Cancelled"
+          className="btn-lifecycle btn-lifecycle-cancel"
+          disabled={isPending}
+        >
+          Cancel
+        </button>
+      </form>
+      {state && (
+        <div
+          className={`approval-feedback ${
+            state.ok ? "approval-ok" : "approval-err"
+          }`}
+        >
+          {state.message}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function BuildTheatre({
@@ -171,6 +235,7 @@ export function BuildTheatre({
           {workflows.map((wf) => {
             const wfSteps = stepsByWorkflow.get(wf.id) ?? [];
             const wfArtifacts = artifactsByWorkflow.get(wf.id) ?? [];
+            const hasLease = Boolean(wf.lease_owner && wf.lease_expires_at);
             return (
               <article className="card" key={wf.id}>
                 <div className="meta-row" style={{ marginTop: 0, marginBottom: "0.4rem" }}>
@@ -181,6 +246,12 @@ export function BuildTheatre({
                   <span className="badge">
                     attempts: {wf.attempt_count}/{wf.max_attempts}
                   </span>
+                  {hasLease && (
+                    <span className="badge lease-badge">
+                      lease: {wf.lease_owner} (exp{" "}
+                      {new Date(wf.lease_expires_at!).toISOString().slice(11, 19)}Z)
+                    </span>
+                  )}
                 </div>
 
                 <h3 className="card-title">{wf.title}</h3>
@@ -197,6 +268,8 @@ export function BuildTheatre({
                     {wf.last_error_code}: {wf.last_error_message ?? "Error"}
                   </div>
                 )}
+
+                <WorkflowLifecycleControls wf={wf} />
 
                 {wfSteps.length > 0 && (
                   <div style={{ marginTop: "0.75rem" }}>

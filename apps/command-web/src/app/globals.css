@@ -503,3 +503,44 @@ tr:last-child td {
   display: grid;
   gap: 0.9rem;
 }
+
+.lease-badge {
+  border-color: rgba(138, 123, 62, 0.45);
+  color: var(--ink-espresso);
+  background: rgba(138, 123, 62, 0.12);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.lifecycle-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.btn-lifecycle {
+  cursor: pointer;
+  padding: 0.28rem 0.65rem;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  background: var(--bg-stone);
+  border: 1px solid var(--border-sand);
+  color: var(--ink-espresso);
+}
+
+.btn-lifecycle-resume {
+  border-color: rgba(46, 90, 62, 0.4);
+  color: var(--status-ok);
+  background: rgba(46, 90, 62, 0.06);
+}
+
+.btn-lifecycle-cancel {
+  border-color: rgba(127, 46, 43, 0.4);
+  color: var(--status-deny);
+  background: rgba(127, 46, 43, 0.05);
+}
+
+.btn-lifecycle:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

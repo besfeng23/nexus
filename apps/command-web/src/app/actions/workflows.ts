@@ -4,11 +4,13 @@ import { revalidatePath } from "next/cache";
 import { computePlanHash } from "@/lib/canonical-hash";
 import {
   createWorkflowWithPlan,
+  ownerTransitionWorkflow,
   type WorkflowOrderResult,
 } from "@/lib/nexus-db";
 import { getOwnerSessionFromRequest } from "@/lib/owner-auth";
 
 const ALLOWED_RISK_TIERS = new Set(["low", "medium", "high", "critical"]);
+const ALLOWED_OWNER_TARGETS = new Set(["Paused", "Cancelled", "Authorized"]);
 
 export async function submitNewWorkflowOrder(
   _prevState: WorkflowOrderResult | null,
@@ -82,6 +84,40 @@ export async function submitNewWorkflowOrder(
     planHash,
     riskTier,
     requiresMfa: effectiveMfa,
+    owner: auth.session,
+  });
+
+  if (result.ok) {
+    revalidatePath("/");
+  }
+  return result;
+}
+
+export async function transitionWorkflowAction(
+  _prevState: WorkflowOrderResult | null,
+  formData: FormData
+): Promise<WorkflowOrderResult> {
+  const auth = await getOwnerSessionFromRequest();
+  if (!auth.ok) {
+    return {
+      ok: false,
+      message: `Unauthorized (${auth.status}): ${auth.message}`,
+    };
+  }
+
+  const workflowId = String(formData.get("workflowId") ?? "").trim();
+  const targetStateRaw = String(formData.get("targetState") ?? "").trim();
+
+  if (!workflowId || !ALLOWED_OWNER_TARGETS.has(targetStateRaw)) {
+    return {
+      ok: false,
+      message: "Invalid workflowId or targetState (Paused/Cancelled/Authorized).",
+    };
+  }
+
+  const result = await ownerTransitionWorkflow({
+    workflowId,
+    targetState: targetStateRaw as "Paused" | "Cancelled" | "Authorized",
     owner: auth.session,
   });
 
