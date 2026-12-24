@@ -1021,3 +1021,147 @@ export async function fetchLatestWorkflowPlans(): Promise<LatestWorkflowPlan[]> 
 
   return (await res.json()) as LatestWorkflowPlan[];
 }
+
+// --- Slice v12-v13 surgical additions (append-only) ---
+
+export interface WorkerHeartbeatEntry {
+  worker_id: string;
+  status: "idle" | "busy" | "paused" | "error";
+  active_workflow_id: string | null;
+  last_seen_at: string;
+  last_error: string | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface WorkerFleetStatus {
+  org_id: string;
+  worker_pickup_paused: boolean;
+  pause_reason: string | null;
+  control_updated_by: string | null;
+  control_updated_at: string | null;
+  workers: WorkerHeartbeatEntry[];
+}
+
+export interface RecordedHeartbeatResult {
+  worker_id: string;
+  status: string;
+  last_seen_at: string;
+  worker_pickup_paused: boolean;
+  pause_reason: string | null;
+}
+
+export interface RecoveredLeaseRow {
+  recovered_workflow_id: string;
+  new_state: string;
+  new_attempt_count: number;
+  max_attempts: number;
+}
+
+async function callNexusRpc<T>(rpcName: string, payload: Record<string, unknown>): Promise<T> {
+  const baseUrl = process.env.NEXUS_SUPABASE_URL?.trim();
+  const serviceKey = process.env.NEXUS_SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!baseUrl || !serviceKey) {
+    throw new Error("nexus_supabase_service_unconfigured");
+  }
+
+  const res = await fetch(`${baseUrl}/rest/v1/rpc/${rpcName}`, {
+    method: "POST",
+    cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: serviceKey,
+      Authorization: `Bearer ${serviceKey}`,
+      "Content-Profile": "nexus",
+      "Accept-Profile": "nexus",
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`${rpcName}_failed:${res.status}:${text}`);
+  }
+
+  return (await res.json()) as T;
+}
+
+export async function recordWorkerHeartbeat(params: {
+  workerId: string;
+  orgId?: string;
+  status?: "idle" | "busy" | "paused" | "error";
+  activeWorkflowId?: string | null;
+  lastError?: string | null;
+  metadata?: Record<string, unknown>;
+}): Promise<RecordedHeartbeatResult> {
+  const rows = await callNexusRpc<RecordedHeartbeatResult[]>("record_worker_heartbeat", {
+    p_worker_id: params.workerId,
+    p_org_id: params.orgId ?? "mbanatao",
+    p_status: params.status ?? "idle",
+    p_active_workflow_id: params.activeWorkflowId ?? null,
+    p_last_error: params.lastError ?? null,
+    p_metadata: params.metadata ?? {},
+  });
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error("record_worker_heartbeat_empty");
+  }
+  return rows[0];
+}
+
+export async function setWorkerPickupPaused(params: {
+  orgId: string;
+  paused: boolean;
+  actorUserId: string;
+  reason?: string | null;
+}): Promise<{
+  org_id: string;
+  worker_pickup_paused: boolean;
+  pause_reason: string | null;
+  updated_by: string | null;
+  updated_at: string;
+}> {
+  const rows = await callNexusRpc<
+    Array<{
+      org_id: string;
+      worker_pickup_paused: boolean;
+      pause_reason: string | null;
+      updated_by: string | null;
+      updated_at: string;
+    }>
+  >("set_worker_pickup_paused", {
+    p_org_id: params.orgId,
+    p_paused: params.paused,
+    p_actor_user_id: params.actorUserId,
+    p_reason: params.reason ?? null,
+  });
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error("set_worker_pickup_paused_empty");
+  }
+  return rows[0];
+}
+
+export async function fetchWorkerFleetStatus(orgId = "mbanatao"): Promise<WorkerFleetStatus> {
+  const rows = await callNexusRpc<WorkerFleetStatus[]>("get_worker_fleet_status", {
+    p_org_id: orgId,
+  });
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return {
+      org_id: orgId,
+      worker_pickup_paused: false,
+      pause_reason: null,
+      control_updated_by: null,
+      control_updated_at: null,
+      workers: [],
+    };
+  }
+  return rows[0];
+}
+
+export async function recoverExpiredLeases(
+  orgId = "mbanatao",
+  limit = 25
+): Promise<RecoveredLeaseRow[]> {
+  return callNexusRpc<RecoveredLeaseRow[]>("recover_expired_leases", {
+    p_org_id: orgId,
+    p_limit: limit,
+  });
+}

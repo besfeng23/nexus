@@ -1,0 +1,40 @@
+name: Nexus Background Worker
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: nexus-background-worker
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run-worker:
+    name: Heartbeat, lease recovery & single claim cycle
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Syntax-check worker runner
+        run: node --check apps/worker/index.mjs
+
+      - name: Run single Nexus worker cycle
+        env:
+          NEXUS_BASE_URL: https://nexus.sincera.chat
+          NEXUS_WORKER_ID: gha-nexus-worker-01
+          NEXUS_ORG_ID: mbanatao
+          NEXUS_WORKER_TOKEN: ${{ secrets.NEXUS_WORKER_TOKEN }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: node apps/worker/index.mjs --once

@@ -6,6 +6,7 @@ import {
   createWorkflowWithPlan,
   ownerTransitionWorkflow,
   reviseExecutionPlan,
+  setWorkerPickupPaused,
   type WorkflowOrderResult,
 } from "@/lib/nexus-db";
 import { getOwnerSessionFromRequest } from "@/lib/owner-auth";
@@ -206,6 +207,48 @@ export async function reviseWorkflowPlanAction(
     return {
       ok: false,
       error: err instanceof Error ? err.message : "revise_plan_failed",
+    };
+  }
+}
+
+export interface ToggleKillSwitchState {
+  ok: boolean;
+  message?: string;
+  error?: string;
+}
+
+export async function toggleWorkerKillSwitchAction(
+  _prevState: ToggleKillSwitchState,
+  formData: FormData
+): Promise<ToggleKillSwitchState> {
+  const auth = await getOwnerSessionFromRequest();
+  if (!auth.ok) {
+    return { ok: false, error: auth.message || "unauthorized" };
+  }
+
+  const orgId = String(formData.get("org_id") ?? "mbanatao").trim() || "mbanatao";
+  const paused = String(formData.get("paused") ?? "true") === "true";
+  const reason = String(formData.get("reason") ?? "").trim() || null;
+  const actor = auth.session.userId || "owner";
+
+  try {
+    const updated = await setWorkerPickupPaused({
+      orgId,
+      paused,
+      actorUserId: actor,
+      reason,
+    });
+    revalidatePath("/");
+    return {
+      ok: true,
+      message: updated.worker_pickup_paused
+        ? "Worker pickups paused."
+        : "Worker pickups resumed.",
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "kill_switch_update_failed",
     };
   }
 }

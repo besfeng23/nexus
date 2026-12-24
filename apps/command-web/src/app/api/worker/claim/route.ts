@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { fetchWorkerFleetStatus } from "@/lib/nexus-db";
 import {
   getNexusRpcConfig,
   validateWorkerId,
@@ -51,6 +52,21 @@ export async function POST(request: Request) {
     typeof body.orgId === "string" && body.orgId.trim()
       ? body.orgId.trim()
       : "mbanatao";
+
+  try {
+    const fleet = await fetchWorkerFleetStatus(orgId);
+    if (fleet.worker_pickup_paused) {
+      return NextResponse.json(
+        { ok: true, paused: true, workflow: null },
+        { status: 200, headers: { "Cache-Control": "no-store, max-age=0" } }
+      );
+    }
+  } catch {
+    return NextResponse.json(
+      { ok: false, error: "kill_switch_check_failed" },
+      { status: 502, headers: { "Cache-Control": "no-store, max-age=0" } }
+    );
+  }
 
   const rpcRes = await fetch(
     `${db.url}/rest/v1/rpc/claim_next_authorized_workflow`,
