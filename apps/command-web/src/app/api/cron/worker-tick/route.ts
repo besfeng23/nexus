@@ -13,6 +13,7 @@ import {
   evaluateBrandGuardrails,
 } from "@/lib/brand-guardrails.mjs";
 import {
+  NOMOTHEA_GUARDRAIL_RULES,
   NOMOTHEA_PROJECT_KEY,
   evaluateNomotheaGuardrails,
 } from "@/lib/nomothea-guardrails.mjs";
@@ -443,7 +444,13 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
                   ok: guardrailResult.ok,
                   violations: guardrailResult.violations,
                 }
-              : null,
+              : nomotheaGuardrailResult
+                ? {
+                    rules_checked: nomotheaGuardrailResult.rules_checked,
+                    ok: nomotheaGuardrailResult.ok,
+                    violations: nomotheaGuardrailResult.violations,
+                  }
+                : null,
           })
         )
         .digest("hex");
@@ -452,10 +459,17 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
         p_workflow_id: workflowId,
         p_worker_id: CRON_WORKER_ID,
         p_step_index: 0,
-        p_step_key: wantsEuroblendGuardrail ? "euroblend_guardrail_ai_step_0" : "cron_ai_step_0",
+        // Phase 8: project guardrail AI steps are labelled symmetrically (Euroblend / Nomothea).
+        p_step_key: wantsEuroblendGuardrail
+          ? "euroblend_guardrail_ai_step_0"
+          : wantsNomotheaGuardrail
+            ? "nomothea_guardrail_ai_step_0"
+            : "cron_ai_step_0",
         p_capability_id: wantsEuroblendGuardrail
           ? "nexus.guardrail.brand_check"
-          : "nexus.ai.route",
+          : wantsNomotheaGuardrail
+            ? "nexus.guardrail.nomothea_check"
+            : "nexus.ai.route",
         p_state: stepStatus,
         p_provider_model_used:
           aiRes.provider && aiRes.model ? `${aiRes.provider}:${aiRes.model}` : null,
@@ -464,13 +478,14 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
           tier: rawAiTier,
           worker_id: CRON_WORKER_ID,
           guardrail_rule: wantsEuroblendGuardrail ? EUROBLEND_GUARDRAIL_RULE_ID : null,
+          guardrail_rules: wantsNomotheaGuardrail ? [...NOMOTHEA_GUARDRAIL_RULES] : null,
         },
         p_output_payload: {
           outcome: aiRes.outcome,
           attempts: aiRes.attempts,
           input_tokens: aiRes.inputTokens,
           output_tokens: aiRes.outputTokens,
-          guardrail: guardrailResult,
+          guardrail: guardrailResult ?? nomotheaGuardrailResult,
         },
         p_artifact_kind: "verification_bundle",
         p_artifact_sha256: proofSha,

@@ -75,6 +75,12 @@ jobs:
       - name: Phase 7 project budgets, policy guard & audit export verification
         run: node scripts/phase7-verify.mjs
 
+      - name: Check Phase 8 verify script
+        run: node --check scripts/phase8-verify.mjs
+
+      - name: Phase 8 Nomothea guardrail telemetry & canonical plan hash verification
+        run: node scripts/phase8-verify.mjs
+
       - name: Build command-web
         working-directory: apps/command-web
         run: pnpm build
