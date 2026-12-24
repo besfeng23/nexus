@@ -43,11 +43,16 @@ export interface NexusModel {
 
 export interface NexusConstitution {
   id: string;
+  org_id: string;
   version: string;
   status: string;
+  content_yaml: string;
+  compiled_json: Record<string, unknown>;
   content_sha256: string;
+  parent_version_id: string | null;
   activated_by: string | null;
   activated_at: string | null;
+  created_at: string;
 }
 
 export interface NexusPolicyRule {
@@ -123,6 +128,7 @@ export interface NexusOverview {
   providers: NexusProvider[];
   models: NexusModel[];
   activeConstitution: NexusConstitution | null;
+  constitutionVersions: NexusConstitution[];
   policyRules: NexusPolicyRule[];
   pendingPlans: NexusPendingPlanView[];
   recentApprovals: NexusApproval[];
@@ -153,7 +159,6 @@ async function queryNexus<T>(
     cache: "no-store",
   });
   if (!res.ok) {
-    // Do not leak raw REST query paths in user-facing error messages.
     throw new Error(`Nexus database read failed (HTTP ${res.status}).`);
   }
   return (await res.json()) as T[];
@@ -183,6 +188,7 @@ export async function fetchNexusOverview(): Promise<NexusOverview> {
       providers: [],
       models: [],
       activeConstitution: null,
+      constitutionVersions: [],
       policyRules: [],
       pendingPlans: [],
       recentApprovals: [],
@@ -195,7 +201,7 @@ export async function fetchNexusOverview(): Promise<NexusOverview> {
       chiefs,
       providers,
       models,
-      constitutions,
+      constitutionVersions,
       policyRules,
       workflows,
       pendingExecPlans,
@@ -224,7 +230,7 @@ export async function fetchNexusOverview(): Promise<NexusOverview> {
       queryNexus<NexusConstitution>(
         url,
         key,
-        "constitution_versions?select=id,version,status,content_sha256,activated_by,activated_at&status=eq.active&order=activated_at.desc&limit=1"
+        "constitution_versions?select=id,org_id,version,status,content_yaml,compiled_json,content_sha256,parent_version_id,activated_by,activated_at,created_at&order=created_at.desc&limit=10"
       ),
       queryNexus<NexusPolicyRule>(
         url,
@@ -266,6 +272,9 @@ export async function fetchNexusOverview(): Promise<NexusOverview> {
       })
     );
 
+    const activeConstitution =
+      constitutionVersions.find((c) => c.status === "active") ?? null;
+
     return {
       configured: true,
       fetchedAt,
@@ -274,7 +283,7 @@ export async function fetchNexusOverview(): Promise<NexusOverview> {
         chiefs: chiefs.length,
         providers: providers.length,
         models: models.length,
-        constitutions: constitutions.length,
+        constitutions: constitutionVersions.length,
         policyRules: policyRules.length,
         pendingApprovals: pendingPlans.length,
       },
@@ -282,7 +291,8 @@ export async function fetchNexusOverview(): Promise<NexusOverview> {
       chiefs,
       providers,
       models,
-      activeConstitution: constitutions[0] ?? null,
+      activeConstitution,
+      constitutionVersions,
       policyRules,
       pendingPlans,
       recentApprovals,
@@ -306,6 +316,7 @@ export async function fetchNexusOverview(): Promise<NexusOverview> {
       providers: [],
       models: [],
       activeConstitution: null,
+      constitutionVersions: [],
       policyRules: [],
       pendingPlans: [],
       recentApprovals: [],
@@ -326,11 +337,6 @@ export interface DecisionResult {
   message: string;
 }
 
-/**
- * Atomic, hash-verified approval execution via Postgres RPC `nexus.decide_execution_plan`.
- * Enforces GLB-SEC-004 (MFA) on BOTH approve and reject, and passes owner aliases
- * (userId + email) for GLB-SEC-003 self-approval checks.
- */
 export async function decideExecutionPlan(
   input: DecisionInput
 ): Promise<DecisionResult> {
@@ -381,7 +387,6 @@ export async function decideExecutionPlan(
     };
   }
 
-  // GLB-SEC-004: enforce verified MFA on BOTH approve and reject
   if (plan.requires_mfa && !input.owner.mfaVerified) {
     return {
       ok: false,
@@ -445,5 +450,85 @@ export async function decideExecutionPlan(
   return {
     ok: true,
     message: `Atomically ${rpcJson.decision ?? input.decision} (bound to ${(rpcJson.bound_plan_hash ?? plan.plan_hash).slice(0, 12)}…) → workflow ${rpcJson.workflow_state ?? "updated"}.`,
+  };
+}
+
+export interface ConstitutionActionInput {
+  orgId: string;
+  version: string;
+  contentYaml: string;
+  compiledJson: Record<string, unknown>;
+  contentSha256: string;
+  parentVersionId: string | null;
+  owner: VerifiedOwnerSession;
+}
+
+export interface ConstitutionActionResult {
+  ok: boolean;
+  message: string;
+}
+
+export async function activateConstitutionVersion(
+  input: ConstitutionActionInput
+): Promise<ConstitutionActionResult> {
+  const { url, key } = getConfig();
+  if (!url || !key) {
+    return {
+      ok: false,
+      message: "Missing NEXUS_SUPABASE_URL or NEXUS_SUPABASE_SERVICE_ROLE_KEY.",
+    };
+  }
+
+  const rpcRes = await fetch(
+    `${url}/rest/v1/rpc/activate_constitution_version`,
+    {
+      method: "POST",
+      headers: {
+        apikey: key,
+        Authorization: `Bearer ${key}`,
+        "Content-Profile": "nexus",
+        "Accept-Profile": "nexus",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        p_org_id: input.orgId,
+        p_version: input.version,
+        p_content_yaml: input.contentYaml,
+        p_compiled_json: input.compiledJson,
+        p_content_sha256: input.contentSha256,
+        p_parent_version_id: input.parentVersionId,
+        p_activated_by: input.owner.email || input.owner.userId,
+        p_mfa_verified: input.owner.mfaVerified,
+        p_mfa_amr: input.owner.mfaAmr,
+      }),
+      cache: "no-store",
+    }
+  );
+
+  if (!rpcRes.ok) {
+    const errText = await rpcRes.text();
+    if (rpcRes.status === 404 || errText.includes("PGRST202")) {
+      return {
+        ok: false,
+        message:
+          "RPC nexus.activate_constitution_version is not deployed yet. Apply sql/003_constitution_editor.sql first.",
+      };
+    }
+    if (rpcRes.status === 403 || errText.includes("42501")) {
+      return {
+        ok: false,
+        message:
+          "Blocked: ensure AAL2 TOTP MFA is verified and all 5 locked safety invariants remain intact.",
+      };
+    }
+    return {
+      ok: false,
+      message: `Constitution activation RPC failed (HTTP ${rpcRes.status}).`,
+    };
+  }
+
+  return {
+    ok: true,
+    message: `Constitution v${input.version} activated (sha256: ${input.contentSha256.slice(0, 12)}…).`,
   };
 }

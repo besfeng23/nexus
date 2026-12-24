@@ -1,30 +1,13 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { NEXUS_SESSION_COOKIE, verifyOwnerToken } from "@/lib/owner-auth";
+import {
+  NEXUS_SESSION_COOKIE,
+  isHttpsRequest,
+  isSameOrigin,
+  verifyOwnerToken,
+} from "@/lib/owner-auth";
 
 export const dynamic = "force-dynamic";
-
-function isSameOrigin(request: Request): boolean {
-  const origin = request.headers.get("origin");
-  if (!origin) return false;
-  let originHost: string;
-  try {
-    originHost = new URL(origin).host.toLowerCase();
-  } catch {
-    return false;
-  }
-  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
-  const hostHeader = request.headers.get("host")?.trim();
-  const expectedHost = (forwardedHost || hostHeader || "").toLowerCase();
-  return Boolean(expectedHost) && originHost === expectedHost;
-}
-
-function isHttpsRequest(request: Request): boolean {
-  const proto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
-  if (proto) return proto.toLowerCase() === "https";
-  if (request.url.toLowerCase().startsWith("https://")) return true;
-  return process.env.NODE_ENV === "production";
-}
 
 export async function POST(request: Request) {
   if (!isSameOrigin(request)) {
@@ -106,6 +89,7 @@ export async function POST(request: Request) {
     email: check.session.email,
     aal: check.session.aal,
     mfaVerified: check.session.mfaVerified,
+    hasVerifiedTotp: check.session.hasVerifiedTotp,
   });
 
   res.cookies.set(NEXUS_SESSION_COOKIE, check.session.accessToken, {
@@ -145,7 +129,7 @@ export async function DELETE(request: Request) {
         cache: "no-store",
       });
     } catch {
-      // Proceed to clear local cookie even if remote logout request fails
+      // Proceed to clear local cookie even if remote logout fails
     }
   }
 

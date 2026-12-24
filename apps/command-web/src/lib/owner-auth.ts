@@ -8,6 +8,8 @@ export interface VerifiedOwnerSession {
   aal: string | null;
   mfaVerified: boolean;
   mfaAmr: string[];
+  hasVerifiedTotp: boolean;
+  totpFactorId: string | null;
   accessToken: string;
 }
 
@@ -49,14 +51,44 @@ function decodeJwtPayload(token: string): Record<string, unknown> | null {
   }
 }
 
+export function isSameOrigin(request: Request): boolean {
+  const origin = request.headers.get("origin");
+  if (!origin) return false;
+  let originHost: string;
+  try {
+    originHost = new URL(origin).host.toLowerCase();
+  } catch {
+    return false;
+  }
+  const forwardedHost = request.headers
+    .get("x-forwarded-host")
+    ?.split(",")[0]
+    ?.trim();
+  const hostHeader = request.headers.get("host")?.trim();
+  const expectedHost = (forwardedHost || hostHeader || "").toLowerCase();
+  return Boolean(expectedHost) && originHost === expectedHost;
+}
+
+export function isHttpsRequest(request: Request): boolean {
+  const proto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  if (proto) return proto.toLowerCase() === "https";
+  if (request.url.toLowerCase().startsWith("https://")) return true;
+  return process.env.NODE_ENV === "production";
+}
+
+interface SupabaseAuthFactor {
+  id?: string;
+  factor_type?: string;
+  status?: string;
+}
+
 /**
  * Fail-closed owner verification against Tokyo Auth DB (Supabase Auth).
- * - Requires NEXUS_AUTH_SUPABASE_URL, NEXUS_AUTH_SUPABASE_ANON_KEY, and at least
- *   one allowlist entry (NEXUS_OWNER_USER_IDS or NEXUS_OWNER_EMAILS).
- * - Validates the access token live via GET /auth/v1/user (never trusts raw JWT alone).
+ * - Validates token live via GET /auth/v1/user (never trusts raw JWT alone).
  * - Requires email_confirmed_at when authorizing strictly via NEXUS_OWNER_EMAILS.
  * - Counts MFA as verified ONLY for aal === "aal2" or strict second-factor AMR
  *   methods ("totp", "webauthn", "mfa/totp") — never bare "otp".
+ * - Extracts verified TOTP factor ID (if enrolled) for inline AAL2 step-up.
  */
 export async function verifyOwnerToken(
   token: string | null | undefined
@@ -119,6 +151,7 @@ export async function verifyOwnerToken(
     id?: string;
     email?: string;
     email_confirmed_at?: string | null;
+    factors?: SupabaseAuthFactor[];
   };
   const userId = user.id?.trim() || "";
   const email = user.email?.trim().toLowerCase() || "";
@@ -177,6 +210,12 @@ export async function verifyOwnerToken(
   const mfaVerified =
     aal === "aal2" || mfaAmr.some((m) => STRICT_MFA_METHODS.has(m));
 
+  const verifiedTotpFactor = Array.isArray(user.factors)
+    ? user.factors.find(
+        (f) => f.factor_type === "totp" && f.status === "verified" && f.id
+      )
+    : undefined;
+
   return {
     ok: true,
     session: {
@@ -185,6 +224,8 @@ export async function verifyOwnerToken(
       aal,
       mfaVerified,
       mfaAmr,
+      hasVerifiedTotp: Boolean(verifiedTotpFactor?.id),
+      totpFactorId: verifiedTotpFactor?.id ?? null,
       accessToken: cleanToken,
     },
   };

@@ -1,10 +1,12 @@
 import { fetchNexusOverview } from "@/lib/nexus-db";
 import { getOwnerSessionFromRequest } from "@/lib/owner-auth";
 import { ApprovalInbox } from "@/app/components/approval-inbox";
+import { ConstitutionEditor } from "@/app/components/constitution-editor";
 import {
   OwnerSignInCard,
   OwnerSignOutButton,
 } from "@/app/components/owner-auth-card";
+import { OwnerMfaCard } from "@/app/components/owner-mfa-card";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -92,6 +94,13 @@ export default async function PandoraCommandPage() {
         </div>
       </header>
 
+      <OwnerMfaCard
+        mfaVerified={auth.session.mfaVerified}
+        aal={auth.session.aal}
+        hasVerifiedTotp={auth.session.hasVerifiedTotp}
+        totpFactorId={auth.session.totpFactorId}
+      />
+
       {(!data.configured || data.error) && (
         <div className="banner">
           <strong>Live database readback is not active yet.</strong>{" "}
@@ -137,52 +146,15 @@ export default async function PandoraCommandPage() {
           />
 
           <section className="section">
-            <h2 className="section-title">Active Pilot Projects</h2>
-            <div className="card-grid">
-              {data.projects.map((p) => {
-                const chief = chiefByProject.get(p.id);
-                return (
-                  <article className="card" key={p.id}>
-                    <h3 className="card-title">{p.display_name}</h3>
-                    <div className="mono">{p.project_key}</div>
-                    <div className="meta-row">
-                      <span className="badge badge-ok">{p.status}</span>
-                      <span className="badge">Tier: {p.sensitivity_tier}</span>
-                      {p.is_pilot && <span className="badge">V1 Pilot</span>}
-                      {p.zdr_required && <span className="badge">ZDR Required</span>}
-                    </div>
-                    <p style={{ margin: "0.75rem 0 0", fontSize: "0.86rem" }}>
-                      <strong>Chief:</strong>{" "}
-                      {chief
-                        ? `${chief.display_name} (${chief.chief_key}, max ${chief.max_plan_risk})`
-                        : "Unassigned"}
-                    </p>
-                  </article>
-                );
-              })}
-            </div>
-          </section>
-
-          <section className="section">
             <h2 className="section-title">
-              Active Constitution{" "}
+              Global Instructions & Constitution{" "}
               {data.activeConstitution ? `v${data.activeConstitution.version}` : ""}
             </h2>
-            {data.activeConstitution ? (
-              <div className="card" style={{ marginBottom: "1rem" }}>
-                <div className="meta-row" style={{ marginTop: 0 }}>
-                  <span className="badge badge-ok">
-                    {data.activeConstitution.status}
-                  </span>
-                  <span className="badge">
-                    Activated by {data.activeConstitution.activated_by ?? "owner"}
-                  </span>
-                </div>
-                <div className="mono" style={{ marginTop: "0.5rem" }}>
-                  sha256: {data.activeConstitution.content_sha256}
-                </div>
-              </div>
-            ) : null}
+            <ConstitutionEditor
+              activeConstitution={data.activeConstitution}
+              versions={data.constitutionVersions}
+              ownerMfaVerified={auth.session.mfaVerified}
+            />
 
             <div className="table-wrap">
               <table>
@@ -217,6 +189,33 @@ export default async function PandoraCommandPage() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          </section>
+
+          <section className="section">
+            <h2 className="section-title">Active Pilot Projects</h2>
+            <div className="card-grid">
+              {data.projects.map((p) => {
+                const chief = chiefByProject.get(p.id);
+                return (
+                  <article className="card" key={p.id}>
+                    <h3 className="card-title">{p.display_name}</h3>
+                    <div className="mono">{p.project_key}</div>
+                    <div className="meta-row">
+                      <span className="badge badge-ok">{p.status}</span>
+                      <span className="badge">Tier: {p.sensitivity_tier}</span>
+                      {p.is_pilot && <span className="badge">V1 Pilot</span>}
+                      {p.zdr_required && <span className="badge">ZDR Required</span>}
+                    </div>
+                    <p style={{ margin: "0.75rem 0 0", fontSize: "0.86rem" }}>
+                      <strong>Chief:</strong>{" "}
+                      {chief
+                        ? `${chief.display_name} (${chief.chief_key}, max ${chief.max_plan_risk})`
+                        : "Unassigned"}
+                    </p>
+                  </article>
+                );
+              })}
             </div>
           </section>
 
