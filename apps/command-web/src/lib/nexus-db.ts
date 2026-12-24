@@ -1165,3 +1165,131 @@ export async function recoverExpiredLeases(
     p_limit: limit,
   });
 }
+
+// --- Phase 3 surgical additions (append-only): AI routing & spend controls ---
+
+export type NexusProviderKey = "google_gemini" | "openai" | "anthropic";
+export type NexusTier = "fast" | "balanced" | "heavy";
+
+export interface RoutingChainEntry {
+  provider: NexusProviderKey;
+  model: string;
+}
+
+export interface SpendRoutingControls {
+  max_workflow_spend_usd: number;
+  max_daily_spend_usd: number;
+  max_step_retries: number;
+  routing_chains: Partial<Record<NexusTier, RoutingChainEntry[]>> | null;
+  worker_pickup_paused: boolean;
+  spend_paused: boolean;
+  spend_pause_reason: string | null;
+  updated_by: string | null;
+  updated_at: string | null;
+}
+
+export interface ProviderSpend {
+  spend_usd: number;
+  input_tokens: number;
+  output_tokens: number;
+  call_count: number;
+}
+
+export interface AiLedgerEvent {
+  id: string;
+  created_at: string;
+  workflow_id: string;
+  step_index: number;
+  attempt_no: number | null;
+  tier: string;
+  provider_key: string | null;
+  model_id: string | null;
+  status: string;
+  http_status: number | null;
+  latency_ms: number | null;
+  failover_reason: string | null;
+  cost_usd: number;
+  detail: Record<string, unknown>;
+}
+
+export interface BudgetPausedWorkflow {
+  workflow_id: string;
+  title: string;
+  state: string;
+  pause_kind: string | null;
+  spend_usd: number;
+  last_error_code: string | null;
+  last_error_message: string | null;
+  updated_at: string;
+}
+
+export interface SpendRoutingOverview {
+  org_id: string;
+  spend_date_utc: string;
+  controls: SpendRoutingControls;
+  today_spend_usd: number;
+  by_provider: Partial<Record<NexusProviderKey, ProviderSpend>>;
+  recent_events: AiLedgerEvent[];
+  budget_paused_workflows: BudgetPausedWorkflow[];
+}
+
+export async function fetchSpendRoutingOverview(orgId = "mbanatao"): Promise<SpendRoutingOverview> {
+  return callNexusRpc<SpendRoutingOverview>("get_spend_routing_overview", { p_org_id: orgId });
+}
+
+export async function updateSpendRoutingControls(params: {
+  orgId: string;
+  actorUserId: string;
+  maxWorkflowSpendUsd: number;
+  maxDailySpendUsd: number;
+  maxStepRetries: number;
+  routingChains: Record<NexusTier, RoutingChainEntry[]> | null;
+  owner: VerifiedOwnerSession;
+}): Promise<SpendRoutingOverview> {
+  return callNexusRpc<SpendRoutingOverview>("update_spend_routing_controls", {
+    p_org_id: params.orgId,
+    p_actor_user_id: params.actorUserId,
+    p_max_workflow_spend_usd: params.maxWorkflowSpendUsd,
+    p_max_daily_spend_usd: params.maxDailySpendUsd,
+    p_max_step_retries: params.maxStepRetries,
+    p_routing_chains: params.routingChains,
+    p_mfa_verified: params.owner.mfaVerified,
+    p_mfa_amr: params.owner.mfaAmr,
+  });
+}
+
+export async function resumeBudgetPausedWorkflow(params: {
+  workflowId: string;
+  actorUserId: string;
+  owner: VerifiedOwnerSession;
+}): Promise<{ workflow_id: string; previous_state: string; state: string }> {
+  return callNexusRpc<{ workflow_id: string; previous_state: string; state: string }>(
+    "owner_resume_budget_paused_workflow",
+    {
+      p_workflow_id: params.workflowId,
+      p_actor_user_id: params.actorUserId,
+      p_mfa_verified: params.owner.mfaVerified,
+      p_mfa_amr: params.owner.mfaAmr,
+    }
+  );
+}
+
+export async function reserveAiCallBudget(params: {
+  workflowId: string;
+  workerId: string;
+  stepIndex: number;
+  tier: NexusTier;
+  estimatedCost?: number;
+}): Promise<Record<string, unknown>> {
+  return callNexusRpc<Record<string, unknown>>("reserve_ai_call_budget", {
+    p_workflow_id: params.workflowId,
+    p_worker_id: params.workerId,
+    p_step_index: params.stepIndex,
+    p_tier: params.tier,
+    p_estimated_cost: params.estimatedCost ?? 0,
+  });
+}
+
+export async function settleAiCall(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return callNexusRpc<Record<string, unknown>>("settle_ai_call", payload);
+}

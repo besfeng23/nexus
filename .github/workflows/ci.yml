@@ -44,6 +44,12 @@ jobs:
       - name: Check worker dry-run script
         run: node --check scripts/worker-dry-run.mjs
 
+      - name: Check Phase 3 verify script
+        run: node --check scripts/phase3-verify.mjs
+
+      - name: Phase 3 routing & spend verification (mock mode, zero spend)
+        run: node scripts/phase3-verify.mjs
+
       - name: Build command-web
         working-directory: apps/command-web
         run: pnpm build

@@ -1,4 +1,4 @@
-import { fetchControlPlaneHealth, fetchLatestWorkflowPlans, fetchNexusOverview, fetchWorkerFleetStatus, getWorkerReadinessFlags } from "@/lib/nexus-db";
+import { fetchControlPlaneHealth, fetchLatestWorkflowPlans, fetchNexusOverview, fetchSpendRoutingOverview, fetchWorkerFleetStatus, getWorkerReadinessFlags } from "@/lib/nexus-db";
 import { getOwnerSessionFromRequest } from "@/lib/owner-auth";
 import { ApprovalInbox } from "@/app/components/approval-inbox";
 import { BuildTheatre } from "@/app/components/build-theatre";
@@ -11,6 +11,7 @@ import { OwnerMfaCard } from "@/app/components/owner-mfa-card";
 import { ControlPlaneHealthStrip } from "@/app/components/control-plane-health-strip";
 import { WorkerReadinessCard } from "@/app/components/worker-readiness-card";
 import { WorkerHeartbeatPanel } from "@/app/components/worker-heartbeat-panel";
+import { AiRoutingSpendPanel } from "@/app/components/ai-routing-spend-panel";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -61,14 +62,15 @@ export default async function PandoraCommandPage() {
   }
 
   const data = await fetchNexusOverview();
-  const [latestPlans, controlPlaneHealth, workerFleet] =
+  const [latestPlans, controlPlaneHealth, workerFleet, spendOverview] =
     data.configured && !data.error
       ? await Promise.all([
           fetchLatestWorkflowPlans().catch(() => []),
           fetchControlPlaneHealth().catch(() => null),
           fetchWorkerFleetStatus("mbanatao").catch(() => null),
+          fetchSpendRoutingOverview("mbanatao").catch(() => null),
         ])
-      : [[], null, null];
+      : [[], null, null, null];
   const chiefByProject = new Map(data.chiefs.map((c) => [c.project_id, c]));
   const modelsByProvider = new Map<string, typeof data.models>();
   for (const m of data.models) {
@@ -162,6 +164,11 @@ export default async function PandoraCommandPage() {
           <WorkerReadinessCard readiness={getWorkerReadinessFlags()} />
 
           <WorkerHeartbeatPanel fleet={workerFleet} />
+
+          <AiRoutingSpendPanel
+            overview={spendOverview}
+            ownerMfaVerified={auth.session.mfaVerified}
+          />
 
           <BuildTheatre
             projects={data.projects}

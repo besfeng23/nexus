@@ -121,6 +121,185 @@ function runSafeBuiltInStep(claimData) {
   };
 }
 
+const AI_REQUEST_TIMEOUT_MS = 120_000;
+const AI_TIERS = new Set(["fast", "balanced", "heavy"]);
+
+// Phase 3: detect AI steps in the approved plan. Returns null for non-AI plans so the
+// existing built-in dry-run steps run unchanged.
+function extractAiSteps(claimData) {
+  const planBody =
+    claimData.plan_body && typeof claimData.plan_body === "object" ? claimData.plan_body : {};
+  const normalize = (raw, idx) => {
+    if (!raw || typeof raw !== "object") return null;
+    const tier = typeof raw.tier === "string" ? raw.tier.trim().toLowerCase() : "";
+    const isAi = raw.type === "ai_completion" || AI_TIERS.has(tier);
+    if (!isAi) return null;
+    const prompt =
+      typeof raw.prompt === "string"
+        ? raw.prompt
+        : typeof raw.user_prompt === "string"
+          ? raw.user_prompt
+          : "";
+    return {
+      stepIndex: Number.isInteger(raw.step_index) && raw.step_index >= 0 ? raw.step_index : idx,
+      stepKey: typeof raw.step_key === "string" && raw.step_key.trim() ? raw.step_key.trim() : "ai_step_" + idx,
+      tier: AI_TIERS.has(tier) ? tier : "balanced",
+      prompt,
+      systemPrompt: typeof raw.system_prompt === "string" ? raw.system_prompt : null,
+      maxOutputTokens: Number.isFinite(Number(raw.max_output_tokens)) ? Number(raw.max_output_tokens) : 1024,
+    };
+  };
+
+  if (Array.isArray(planBody.steps)) {
+    const steps = planBody.steps.map((s, i) => normalize(s, i)).filter(Boolean);
+    return steps.length > 0 ? steps : null;
+  }
+  const single = normalize(planBody, 0);
+  return single ? [single] : null;
+}
+
+async function postAiStep(url, workerToken, body) {
+  const res = await fetch(url, {
+    method: "POST",
+    redirect: "manual",
+    signal: AbortSignal.timeout(AI_REQUEST_TIMEOUT_MS),
+    headers: buildHeaders(workerToken),
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  let json = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = null;
+  }
+  return { status: res.status, ok: res.status >= 200 && res.status < 300, json, text };
+}
+
+async function runAiSteps(opts, workerToken, workflowId, aiSteps) {
+  for (const ai of aiSteps) {
+    if (!ai.prompt.trim()) {
+      await postJson(opts.baseUrl + "/api/worker/complete", workerToken, {
+        workflowId,
+        workerId: opts.workerId,
+        targetState: "Failed",
+        errorCode: "ai_prompt_missing",
+        errorMessage: "AI step " + ai.stepIndex + " has no prompt.",
+      });
+      return { ok: false, stopped: "ai_prompt_missing" };
+    }
+
+    await postJson(opts.baseUrl + "/api/worker/events", workerToken, {
+      workflowId,
+      workerId: opts.workerId,
+      stepIndex: ai.stepIndex,
+      stepKey: ai.stepKey,
+      capabilityId: "nexus.ai.completion",
+      state: "Running",
+      providerModelUsed: null,
+      costUsd: 0,
+      inputPayload: { tier: ai.tier },
+      outputPayload: null,
+      artifactKind: null,
+      artifactSha256: null,
+    });
+
+    const aiRes = await postAiStep(opts.baseUrl + "/api/worker/ai", workerToken, {
+      workflowId,
+      workerId: opts.workerId,
+      stepIndex: ai.stepIndex,
+      stepKey: ai.stepKey,
+      tier: ai.tier,
+      prompt: ai.prompt,
+      systemPrompt: ai.systemPrompt,
+      maxOutputTokens: ai.maxOutputTokens,
+    });
+    const j = aiRes.json ?? {};
+
+    if (j.budget_paused === true || j.outcome === "budget_paused") {
+      // Workflow already paused by the budget RPC; do not call complete (lease released).
+      process.stdout.write(
+        JSON.stringify({ event: "budget_paused", workflow_id: workflowId, step_index: ai.stepIndex, reason: j.reason ?? null }) + "\n"
+      );
+      return { ok: true, stopped: "budget_paused" };
+    }
+
+    if (j.outcome === "retry_cap_exceeded") {
+      await postJson(opts.baseUrl + "/api/worker/complete", workerToken, {
+        workflowId,
+        workerId: opts.workerId,
+        targetState: "Failed",
+        errorCode: "retry_cap_exceeded",
+        errorMessage: "AI step " + ai.stepIndex + " stopped at max_step_retries.",
+      });
+      process.stdout.write(
+        JSON.stringify({ event: "retry_cap_exceeded", workflow_id: workflowId, step_index: ai.stepIndex }) + "\n"
+      );
+      return { ok: true, stopped: "retry_cap_exceeded" };
+    }
+
+    if (!aiRes.ok || j.outcome !== "ok") {
+      const reason =
+        typeof j.reason === "string" ? j.reason : typeof j.outcome === "string" ? j.outcome : "HTTP " + aiRes.status;
+      await postJson(opts.baseUrl + "/api/worker/complete", workerToken, {
+        workflowId,
+        workerId: opts.workerId,
+        targetState: "Failed",
+        errorCode: "ai_step_failed",
+        errorMessage: ("AI step " + ai.stepIndex + " failed: " + reason).slice(0, 500),
+      });
+      return { ok: false, stopped: "ai_step_failed" };
+    }
+
+    const output = {
+      provider: j.provider ?? null,
+      model: j.model ?? null,
+      attempts: j.attempts ?? null,
+      input_tokens: j.input_tokens ?? null,
+      output_tokens: j.output_tokens ?? null,
+      estimated: j.estimated === true,
+      text: typeof j.text === "string" ? j.text : "",
+    };
+    const proofSha = sha256Hex(JSON.stringify({ workflowId, stepKey: ai.stepKey, output }));
+    const evFinish = await postJson(opts.baseUrl + "/api/worker/events", workerToken, {
+      workflowId,
+      workerId: opts.workerId,
+      stepIndex: ai.stepIndex,
+      stepKey: ai.stepKey,
+      capabilityId: "nexus.ai.completion",
+      state: "Completed",
+      providerModelUsed: j.provider && j.model ? j.provider + ":" + j.model : null,
+      costUsd: Number.isFinite(Number(j.cost_usd)) ? Number(j.cost_usd) : 0,
+      inputPayload: { tier: ai.tier },
+      outputPayload: output,
+      artifactKind: "verification_bundle",
+      artifactSha256: proofSha,
+    });
+    if (!evFinish.ok) {
+      await postJson(opts.baseUrl + "/api/worker/complete", workerToken, {
+        workflowId,
+        workerId: opts.workerId,
+        targetState: "Failed",
+        errorCode: "step_finish_failed",
+        errorMessage: "HTTP " + evFinish.status + " recording AI step completion",
+      });
+      return { ok: false, stopped: "step_finish_failed" };
+    }
+  }
+
+  const done = await postJson(opts.baseUrl + "/api/worker/complete", workerToken, {
+    workflowId,
+    workerId: opts.workerId,
+    targetState: "Verifying",
+    errorCode: null,
+    errorMessage: null,
+  });
+  process.stdout.write(
+    JSON.stringify({ event: "ai_workflow_processed", workflow_id: workflowId, steps: aiSteps.length, complete_ok: done.ok }) + "\n"
+  );
+  return { ok: done.ok, stopped: null };
+}
+
 async function runOneCycle(opts, workerToken) {
   const hb = await postJson(`${opts.baseUrl}/api/worker/heartbeat`, workerToken, {
     workerId: opts.workerId,
@@ -177,6 +356,17 @@ async function runOneCycle(opts, workerToken) {
   let cycleOk = false;
 
   try {
+    const aiSteps = extractAiSteps(data);
+    if (aiSteps) {
+      const aiResult = await runAiSteps(opts, workerToken, workflowId, aiSteps);
+      cycleOk = aiResult.ok;
+      if (!aiResult.ok) {
+        finalStatus = "error";
+        finalError = aiResult.stopped;
+      }
+      return { hadWork: true, ok: cycleOk };
+    }
+
     const step = runSafeBuiltInStep(data);
     const inputPayload = { workflow_id: workflowId, worker_id: opts.workerId };
     const proofSha = sha256Hex(

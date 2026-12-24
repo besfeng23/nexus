@@ -863,3 +863,149 @@ tr:last-child td {
   background: rgba(34, 197, 94, 0.1);
   font-size: 0.8125rem;
 }
+
+/* Phase 3: AI Routing & Spend Controls */
+.nexus-spend-card {
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid var(--border-sand);
+  border-radius: 12px;
+  background: var(--bg-stone);
+}
+
+.nexus-spend-card h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.nexus-spend-subtitle {
+  margin: 1rem 0 0.4rem;
+  font-size: 0.85rem;
+  color: var(--ink-muted);
+}
+
+.nexus-spend-bar {
+  height: 10px;
+  margin: 0.75rem 0;
+  border-radius: 999px;
+  background: var(--bg-ivory);
+  border: 1px solid var(--border-sand);
+  overflow: hidden;
+}
+
+.nexus-spend-bar-fill {
+  height: 100%;
+  transition: width 0.3s ease;
+}
+
+.nexus-spend-ok { background: var(--status-ok); }
+.nexus-spend-warn { background: var(--status-warn); }
+.nexus-spend-deny { background: var(--status-deny); }
+
+.nexus-spend-providers {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+  margin: 0;
+}
+
+.nexus-spend-provider {
+  padding: 0.5rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-sand);
+  background: var(--bg-ivory);
+}
+
+.nexus-spend-provider dt {
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.nexus-spend-provider dd {
+  margin: 0.15rem 0 0;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.nexus-spend-form {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.6rem;
+  align-items: end;
+}
+
+.nexus-spend-field {
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.nexus-spend-tier {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--border-sand);
+  border-radius: 8px;
+  background: var(--bg-ivory);
+}
+
+.nexus-spend-tier legend {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  padding: 0 0.25rem;
+}
+
+.nexus-spend-order {
+  list-style: decimal inside;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.nexus-spend-order li {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr;
+  gap: 0.5rem;
+  align-items: center;
+  font-size: 0.82rem;
+}
+
+.nexus-spend-form > button {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+.nexus-spend-resume-form {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.nexus-spend-mfa-note {
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+  color: var(--status-warn);
+}
+
+@media (max-width: 640px) {
+  .nexus-spend-providers,
+  .nexus-spend-form {
+    grid-template-columns: 1fr;
+  }
+
+  .nexus-spend-form > button,
+  .nexus-spend-resume-form button {
+    width: 100%;
+  }
+
+  .nexus-spend-order li {
+    grid-template-columns: 4.5rem 1fr;
+  }
+}
+
+.nexus-spend-order-input { width: 100%; margin-bottom: 0.4rem; }
