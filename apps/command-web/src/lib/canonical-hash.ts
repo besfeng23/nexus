@@ -8,24 +8,14 @@
  * - Numbers/booleans/strings/null: JSON.stringify() representation.
  *   Note: integers (e.g. 0, not 0.0) are canonical across JS, Python, and Postgres jsonb.
  * - Digest: lowercase hex SHA-256 of UTF-8 bytes of canonical JSON string.
+ *
+ * canonicalizeJson lives in ./canonical-json.mjs so scripts/stage-plan.mjs shares the exact same implementation.
  */
 
+import { canonicalizeJson as canonicalizeJsonShared } from "./canonical-json.mjs";
+
 export function canonicalizeJson(value: unknown): string {
-  if (value === null || typeof value === "boolean" || typeof value === "number" || typeof value === "string") {
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalizeJson(item)).join(",")}]`;
-  }
-  if (typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    const keys = Object.keys(record).sort();
-    const pairs = keys
-      .filter((k) => record[k] !== undefined)
-      .map((k) => `${JSON.stringify(k)}:${canonicalizeJson(record[k])}`);
-    return `{${pairs.join(",")}}`;
-  }
-  throw new Error(`Unsupported value type in canonicalizeJson: ${typeof value}`);
+  return canonicalizeJsonShared(value);
 }
 
 export async function sha256Hex(input: string): Promise<string> {

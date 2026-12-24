@@ -17,6 +17,12 @@ import {
   NOMOTHEA_PROJECT_KEY,
   evaluateNomotheaGuardrails,
 } from "@/lib/nomothea-guardrails.mjs";
+import {
+  SHA256_HEX_RE,
+  buildMemoryEvidenceSummary,
+} from "@/lib/memory-outbox.mjs";
+
+const NOMOTHEA_POLICY_KEY = NOMOTHEA_GUARDRAIL_RULES.join("+");
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -278,6 +284,17 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
     let errorCode: string | null = null;
     let errorMessage: string | null = null;
 
+    // Phase 8: evidence captured for the best-effort Memory outbox enqueue after completion.
+    let memoryEvidence: {
+      verificationSha256: string;
+      stepKey: string;
+      capabilityId: string;
+      guardrail: Record<string, unknown> | null;
+      costUsd: number;
+      inputTokens: number | null;
+      outputTokens: number | null;
+    } | null = null;
+
     if (isAiPlan) {
       const prompt =
         typeof planBody.prompt === "string" && planBody.prompt.trim()
@@ -443,12 +460,14 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
                   rule_id: guardrailResult.rule_id,
                   ok: guardrailResult.ok,
                   violations: guardrailResult.violations,
+                  policy_key: EUROBLEND_GUARDRAIL_RULE_ID,
                 }
               : nomotheaGuardrailResult
                 ? {
                     rules_checked: nomotheaGuardrailResult.rules_checked,
                     ok: nomotheaGuardrailResult.ok,
                     violations: nomotheaGuardrailResult.violations,
+                    policy_key: NOMOTHEA_POLICY_KEY,
                   }
                 : null,
           })
@@ -485,11 +504,51 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
           attempts: aiRes.attempts,
           input_tokens: aiRes.inputTokens,
           output_tokens: aiRes.outputTokens,
-          guardrail: guardrailResult ?? nomotheaGuardrailResult,
+          // Phase 8: guardrail telemetry contract { ok, rules_checked, violations, policy_key } (existing fields kept).
+          guardrail: guardrailResult
+            ? {
+                ...guardrailResult,
+                rules_checked: [guardrailResult.rule_id ?? EUROBLEND_GUARDRAIL_RULE_ID],
+                policy_key: EUROBLEND_GUARDRAIL_RULE_ID,
+              }
+            : nomotheaGuardrailResult
+              ? { ...nomotheaGuardrailResult, policy_key: NOMOTHEA_POLICY_KEY }
+              : null,
         },
         p_artifact_kind: "verification_bundle",
         p_artifact_sha256: proofSha,
       });
+      memoryEvidence = {
+        verificationSha256: proofSha,
+        stepKey: wantsEuroblendGuardrail
+          ? "euroblend_guardrail_ai_step_0"
+          : wantsNomotheaGuardrail
+            ? "nomothea_guardrail_ai_step_0"
+            : "cron_ai_step_0",
+        capabilityId: wantsEuroblendGuardrail
+          ? "nexus.guardrail.brand_check"
+          : wantsNomotheaGuardrail
+            ? "nexus.guardrail.nomothea_check"
+            : "nexus.ai.route",
+        guardrail: guardrailResult
+          ? {
+              ok: guardrailResult.ok,
+              rules_checked: [guardrailResult.rule_id ?? EUROBLEND_GUARDRAIL_RULE_ID],
+              violations: guardrailResult.violations,
+              policy_key: EUROBLEND_GUARDRAIL_RULE_ID,
+            }
+          : nomotheaGuardrailResult
+            ? {
+                ok: nomotheaGuardrailResult.ok,
+                rules_checked: nomotheaGuardrailResult.rules_checked,
+                violations: nomotheaGuardrailResult.violations,
+                policy_key: NOMOTHEA_POLICY_KEY,
+              }
+            : null,
+        costUsd: aiRes.costUsd ?? 0,
+        inputTokens: aiRes.inputTokens ?? null,
+        outputTokens: aiRes.outputTokens ?? null,
+      };
     } else {
       const check = runSafeBuiltInCheck(projectKey, planBody);
       const proofSha = createHash("sha256")
@@ -530,15 +589,68 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
         p_artifact_kind: check.isEuroblendGuardrail ? "verification_bundle" : "readback",
         p_artifact_sha256: proofSha,
       });
+      if (check.isEuroblendGuardrail) {
+        memoryEvidence = {
+          verificationSha256: proofSha,
+          stepKey: check.stepKey,
+          capabilityId: check.capabilityId,
+          guardrail: {
+            ok: check.passed,
+            rules_checked: [EUROBLEND_GUARDRAIL_RULE_ID],
+            violations: Array.isArray(check.output.violations) ? check.output.violations : [],
+            policy_key: EUROBLEND_GUARDRAIL_RULE_ID,
+          },
+          costUsd: 0,
+          inputTokens: null,
+          outputTokens: null,
+        };
+      }
     }
 
-    await callNexusRpcRaw(db, "complete_or_fail_workflow", {
+    const completion = await callNexusRpcRaw(db, "complete_or_fail_workflow", {
       p_workflow_id: workflowId,
       p_worker_id: CRON_WORKER_ID,
       p_target_state: targetState,
       p_error_code: errorCode,
       p_error_message: errorMessage,
     });
+
+    // Phase 8: best-effort decoupled Memory outbox enqueue. Never fails or rolls back the completed workflow.
+    if (
+      targetState === "Completed" &&
+      completion?.state === "Completed" &&
+      memoryEvidence &&
+      SHA256_HEX_RE.test(memoryEvidence.verificationSha256)
+    ) {
+      try {
+        const summary = buildMemoryEvidenceSummary({
+          projectKey,
+          verificationSha256: memoryEvidence.verificationSha256,
+          stepKey: memoryEvidence.stepKey,
+          capabilityId: memoryEvidence.capabilityId,
+          guardrail: memoryEvidence.guardrail,
+          citations: Array.isArray(planBody.citations) ? planBody.citations : [],
+          clientRef: typeof planBody.client_id === "string" ? planBody.client_id : null,
+          costUsd: memoryEvidence.costUsd,
+          latencyMs: null,
+          inputTokens: memoryEvidence.inputTokens,
+          outputTokens: memoryEvidence.outputTokens,
+          workerId: CRON_WORKER_ID,
+        });
+        await callNexusRpcRaw(db, "enqueue_memory_evidence_candidate", {
+          p_workflow_id: workflowId,
+          p_artifact_kind: "verification_bundle",
+          p_verification_sha256: memoryEvidence.verificationSha256,
+          p_summary_payload: summary,
+        });
+      } catch (err) {
+        console.warn(
+          "nexus_memory_outbox_enqueue_skipped",
+          workflowId,
+          err instanceof Error ? err.message : "unknown"
+        );
+      }
+    }
 
     return NextResponse.json(
       {

@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getOwnerSessionFromRequest } from "@/lib/owner-auth";
 import { fetchWorkerAlerts, fetchWorkerHealth } from "@/lib/nexus-db";
+import { classifyWorkerFleet } from "@/lib/memory-outbox.mjs";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -46,8 +47,17 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  // Phase 8: backup-tier classification (gha-nexus-worker-01). A stale backup is "info" while a primary is fresh.
+  const fleet = classifyWorkerFleet(health.workers);
+
   return NextResponse.json(
-    { ok: true, health, alerts },
+    {
+      ok: true,
+      health: { ...health, workers: fleet.workers },
+      fleet_status: fleet.fleet_status,
+      primary_fresh: fleet.primary_fresh,
+      alerts,
+    },
     { status: 200, headers: NO_STORE }
   );
 }
