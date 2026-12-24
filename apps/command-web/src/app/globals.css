@@ -471,3 +471,35 @@ tr:last-child td {
   line-height: 1.5;
   resize: vertical;
 }
+
+.composer-form {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.composer-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.75rem;
+}
+
+.composer-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.1rem;
+  align-items: center;
+}
+
+.checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.82rem;
+  color: var(--ink-espresso);
+  cursor: pointer;
+}
+
+.theatre-list {
+  display: grid;
+  gap: 0.9rem;
+}

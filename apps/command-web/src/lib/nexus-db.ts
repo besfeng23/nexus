@@ -3,6 +3,7 @@ import type { VerifiedOwnerSession } from "@/lib/owner-auth";
 
 export interface NexusProject {
   id: string;
+  org_id: string;
   project_key: string;
   display_name: string;
   sensitivity_tier: string;
@@ -68,12 +69,46 @@ export interface NexusPolicyRule {
 
 export interface NexusWorkflow {
   id: string;
+  org_id: string;
   project_id: string;
   idempotency_key: string;
   title: string;
   state: string;
   requested_by: string;
+  constitution_version_id: string | null;
   current_plan_hash: string | null;
+  lease_owner: string | null;
+  lease_expires_at: string | null;
+  attempt_count: number;
+  max_attempts: number;
+  last_error_code: string | null;
+  last_error_message: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NexusWorkflowStep {
+  id: string;
+  workflow_id: string;
+  step_index: number;
+  step_key: string;
+  capability_id: string;
+  state: string;
+  provider_model_used: string | null;
+  cost_usd: number;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+}
+
+export interface NexusEvidenceArtifact {
+  id: string;
+  workflow_id: string;
+  step_id: string | null;
+  artifact_kind: string;
+  content_sha256: string;
+  verified_by: string;
+  verified_at: string;
 }
 
 export interface NexusExecutionPlan {
@@ -122,6 +157,7 @@ export interface NexusOverview {
     constitutions: number;
     policyRules: number;
     pendingApprovals: number;
+    workflows: number;
   };
   projects: NexusProject[];
   chiefs: NexusChief[];
@@ -130,6 +166,9 @@ export interface NexusOverview {
   activeConstitution: NexusConstitution | null;
   constitutionVersions: NexusConstitution[];
   policyRules: NexusPolicyRule[];
+  workflows: NexusWorkflow[];
+  workflowSteps: NexusWorkflowStep[];
+  evidenceArtifacts: NexusEvidenceArtifact[];
   pendingPlans: NexusPendingPlanView[];
   recentApprovals: NexusApproval[];
 }
@@ -182,6 +221,7 @@ export async function fetchNexusOverview(): Promise<NexusOverview> {
         constitutions: 0,
         policyRules: 0,
         pendingApprovals: 0,
+        workflows: 0,
       },
       projects: [],
       chiefs: [],
@@ -190,6 +230,9 @@ export async function fetchNexusOverview(): Promise<NexusOverview> {
       activeConstitution: null,
       constitutionVersions: [],
       policyRules: [],
+      workflows: [],
+      workflowSteps: [],
+      evidenceArtifacts: [],
       pendingPlans: [],
       recentApprovals: [],
     };
@@ -204,13 +247,15 @@ export async function fetchNexusOverview(): Promise<NexusOverview> {
       constitutionVersions,
       policyRules,
       workflows,
+      workflowSteps,
+      evidenceArtifacts,
       pendingExecPlans,
       recentApprovals,
     ] = await Promise.all([
       queryNexus<NexusProject>(
         url,
         key,
-        "projects?select=id,project_key,display_name,sensitivity_tier,zdr_required,is_pilot,status&order=project_key.asc"
+        "projects?select=id,org_id,project_key,display_name,sensitivity_tier,zdr_required,is_pilot,status&order=project_key.asc"
       ),
       queryNexus<NexusChief>(
         url,
@@ -240,7 +285,17 @@ export async function fetchNexusOverview(): Promise<NexusOverview> {
       queryNexus<NexusWorkflow>(
         url,
         key,
-        "workflows?select=id,project_id,idempotency_key,title,state,requested_by,current_plan_hash&order=created_at.desc"
+        "workflows?select=id,org_id,project_id,idempotency_key,title,state,requested_by,constitution_version_id,current_plan_hash,lease_owner,lease_expires_at,attempt_count,max_attempts,last_error_code,last_error_message,created_at,updated_at&order=created_at.desc&limit=25"
+      ),
+      queryNexus<NexusWorkflowStep>(
+        url,
+        key,
+        "workflow_steps?select=id,workflow_id,step_index,step_key,capability_id,state,provider_model_used,cost_usd,started_at,completed_at,created_at&order=step_index.asc&limit=100"
+      ),
+      queryNexus<NexusEvidenceArtifact>(
+        url,
+        key,
+        "evidence_artifacts?select=id,workflow_id,step_id,artifact_kind,content_sha256,verified_by,verified_at&order=verified_at.desc&limit=100"
       ),
       queryNexus<NexusExecutionPlan>(
         url,
@@ -286,6 +341,7 @@ export async function fetchNexusOverview(): Promise<NexusOverview> {
         constitutions: constitutionVersions.length,
         policyRules: policyRules.length,
         pendingApprovals: pendingPlans.length,
+        workflows: workflows.length,
       },
       projects,
       chiefs,
@@ -294,6 +350,9 @@ export async function fetchNexusOverview(): Promise<NexusOverview> {
       activeConstitution,
       constitutionVersions,
       policyRules,
+      workflows,
+      workflowSteps,
+      evidenceArtifacts,
       pendingPlans,
       recentApprovals,
     };
@@ -310,6 +369,7 @@ export async function fetchNexusOverview(): Promise<NexusOverview> {
         constitutions: 0,
         policyRules: 0,
         pendingApprovals: 0,
+        workflows: 0,
       },
       projects: [],
       chiefs: [],
@@ -318,6 +378,9 @@ export async function fetchNexusOverview(): Promise<NexusOverview> {
       activeConstitution: null,
       constitutionVersions: [],
       policyRules: [],
+      workflows: [],
+      workflowSteps: [],
+      evidenceArtifacts: [],
       pendingPlans: [],
       recentApprovals: [],
     };
@@ -530,5 +593,99 @@ export async function activateConstitutionVersion(
   return {
     ok: true,
     message: `Constitution v${input.version} activated (sha256: ${input.contentSha256.slice(0, 12)}…).`,
+  };
+}
+
+export interface WorkflowOrderInput {
+  orgId: string;
+  projectId: string;
+  title: string;
+  idempotencyKey: string;
+  planBody: Record<string, unknown>;
+  planHash: string;
+  riskTier: "low" | "medium" | "high" | "critical";
+  requiresMfa: boolean;
+  owner: VerifiedOwnerSession;
+}
+
+export interface WorkflowOrderResult {
+  ok: boolean;
+  message: string;
+}
+
+export async function createWorkflowWithPlan(
+  input: WorkflowOrderInput
+): Promise<WorkflowOrderResult> {
+  const { url, key } = getConfig();
+  if (!url || !key) {
+    return {
+      ok: false,
+      message: "Missing NEXUS_SUPABASE_URL or NEXUS_SUPABASE_SERVICE_ROLE_KEY.",
+    };
+  }
+
+  const rpcRes = await fetch(`${url}/rest/v1/rpc/create_workflow_with_plan`, {
+    method: "POST",
+    headers: {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      "Content-Profile": "nexus",
+      "Accept-Profile": "nexus",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      p_org_id: input.orgId,
+      p_project_id: input.projectId,
+      p_title: input.title,
+      p_idempotency_key: input.idempotencyKey,
+      p_requested_by: input.owner.email || input.owner.userId,
+      p_plan_body: input.planBody,
+      p_plan_hash: input.planHash,
+      p_risk_tier: input.riskTier,
+      p_requires_mfa: input.requiresMfa,
+      p_mfa_verified: input.owner.mfaVerified,
+      p_mfa_amr: input.owner.mfaAmr,
+    }),
+    cache: "no-store",
+  });
+
+  if (!rpcRes.ok) {
+    const errText = await rpcRes.text();
+    if (rpcRes.status === 404 || errText.includes("PGRST202")) {
+      return {
+        ok: false,
+        message:
+          "RPC nexus.create_workflow_with_plan is not deployed yet. Apply sql/004_workflow_composer_and_events.sql first.",
+      };
+    }
+    if (rpcRes.status === 403 || errText.includes("42501")) {
+      return {
+        ok: false,
+        message:
+          "Blocked: high/critical or MFA-flagged plans require an AAL2 TOTP session.",
+      };
+    }
+    return {
+      ok: false,
+      message: `Create workflow RPC failed (HTTP ${rpcRes.status}).`,
+    };
+  }
+
+  const rpcJson = (await rpcRes.json()) as {
+    idempotent_replay?: boolean;
+    state?: string;
+    plan_hash?: string;
+  };
+
+  if (rpcJson.idempotent_replay) {
+    return {
+      ok: true,
+      message: `Existing workflow returned (idempotent replay, state: ${rpcJson.state ?? "unknown"}).`,
+    };
+  }
+
+  return {
+    ok: true,
+    message: `Draft plan queued in Approval Inbox (sha256: ${(rpcJson.plan_hash ?? input.planHash).slice(0, 12)}…).`,
   };
 }

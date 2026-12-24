@@ -18,6 +18,25 @@ function getAuthEnv() {
   return { authUrl, authAnonKey };
 }
 
+/**
+ * Safely normalize GoTrue's TOTP qr_code field into a renderable data URI
+ * so <img src={qrCode} /> works reliably with zero dangerouslySetInnerHTML.
+ */
+function normalizeQrDataUri(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("data:image/svg+xml")) {
+    return trimmed;
+  }
+  if (trimmed.startsWith("data:image/png;base64,")) {
+    return trimmed;
+  }
+  if (trimmed.toLowerCase().startsWith("<svg")) {
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(trimmed)}`;
+  }
+  return null;
+}
+
 export async function GET() {
   const auth = await getOwnerSessionFromRequest();
   if (!auth.ok) {
@@ -105,7 +124,11 @@ export async function POST(request: Request) {
       totp?: { qr_code?: string; secret?: string; uri?: string };
     };
 
-    if (!factor.id || !factor.totp?.qr_code || !factor.totp?.secret) {
+    const qrCodeUri = factor.totp?.qr_code
+      ? normalizeQrDataUri(factor.totp.qr_code)
+      : null;
+
+    if (!factor.id || !qrCodeUri || !factor.totp?.secret) {
       return NextResponse.json(
         { ok: false, message: "Auth server returned incomplete TOTP enrollment data." },
         { status: 502 }
@@ -116,7 +139,7 @@ export async function POST(request: Request) {
       {
         ok: true,
         factorId: factor.id,
-        qrCode: factor.totp.qr_code,
+        qrCode: qrCodeUri,
         secret: factor.totp.secret,
         uri: factor.totp.uri ?? null,
       },

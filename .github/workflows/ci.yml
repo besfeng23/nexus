@@ -10,9 +10,6 @@ jobs:
   command-web:
     name: Typecheck & Build command-web
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/command-web
 
     steps:
       - name: Checkout repository
@@ -27,12 +24,15 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: "pnpm"
 
-      - name: Install dependencies (no lockfile yet)
-        run: pnpm install --no-frozen-lockfile
+      - name: Install dependencies (frozen root lockfile)
+        run: pnpm install --frozen-lockfile
 
-      - name: Typecheck
+      - name: Typecheck command-web
+        working-directory: apps/command-web
         run: pnpm exec tsc --noEmit
 
-      - name: Build Next.js app
+      - name: Build command-web
+        working-directory: apps/command-web
         run: pnpm build

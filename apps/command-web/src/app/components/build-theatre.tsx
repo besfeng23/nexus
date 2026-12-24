@@ -1,0 +1,270 @@
+"use client";
+
+import { useActionState } from "react";
+import { submitNewWorkflowOrder } from "@/app/actions/workflows";
+import type {
+  NexusEvidenceArtifact,
+  NexusProject,
+  NexusWorkflow,
+  NexusWorkflowStep,
+  WorkflowOrderResult,
+} from "@/lib/nexus-db";
+
+function stateBadgeClass(state: string): string {
+  const s = state.toLowerCase();
+  if (s === "completed" || s === "authorized") return "badge badge-ok";
+  if (s === "failed" || s === "cancelled" || s === "blocked")
+    return "badge badge-deny";
+  return "badge badge-warn";
+}
+
+export function BuildTheatre({
+  projects,
+  workflows,
+  steps,
+  artifacts,
+  ownerMfaVerified,
+}: {
+  projects: NexusProject[];
+  workflows: NexusWorkflow[];
+  steps: NexusWorkflowStep[];
+  artifacts: NexusEvidenceArtifact[];
+  ownerMfaVerified: boolean;
+}) {
+  const [state, formAction, isPending] = useActionState<
+    WorkflowOrderResult | null,
+    FormData
+  >(submitNewWorkflowOrder, null);
+
+  const projectKeyById = new Map(projects.map((p) => [p.id, p.project_key]));
+  const stepsByWorkflow = new Map<string, NexusWorkflowStep[]>();
+  for (const st of steps) {
+    const arr = stepsByWorkflow.get(st.workflow_id) ?? [];
+    arr.push(st);
+    stepsByWorkflow.set(st.workflow_id, arr);
+  }
+  const artifactsByWorkflow = new Map<string, NexusEvidenceArtifact[]>();
+  for (const art of artifacts) {
+    const arr = artifactsByWorkflow.get(art.workflow_id) ?? [];
+    arr.push(art);
+    artifactsByWorkflow.set(art.workflow_id, arr);
+  }
+
+  const defaultOrgId = projects[0]?.org_id ?? "mbanatao";
+
+  return (
+    <section className="section">
+      <h2 className="section-title">
+        Build Theatre — Real Events ({workflows.length} workflows)
+      </h2>
+
+      <div className="card" style={{ marginBottom: "1rem" }}>
+        <p className="nexus-eyebrow">New Order / Draft Plan</p>
+        <p style={{ margin: "0 0 0.8rem", fontSize: "0.84rem", color: "#5c5347" }}>
+          Queues a real hash-bound workflow into the Approval Inbox below. Draft
+          orders are never auto-approved.
+        </p>
+
+        <form action={formAction} className="composer-form">
+          <input type="hidden" name="orgId" value={defaultOrgId} />
+          <div className="composer-grid">
+            <label className="const-label">
+              Project
+              <select
+                name="projectId"
+                className="approval-note"
+                required
+                disabled={isPending || projects.length === 0}
+              >
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.display_name} ({p.project_key})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="const-label">
+              Risk Tier
+              <select
+                name="riskTier"
+                className="approval-note"
+                defaultValue="low"
+                disabled={isPending}
+              >
+                <option value="low">low (AAL1 draft allowed)</option>
+                <option value="medium">medium (AAL1 draft allowed)</option>
+                <option value="high">high (requires AAL2 TOTP)</option>
+                <option value="critical">critical (requires AAL2 TOTP)</option>
+              </select>
+            </label>
+          </div>
+
+          <label className="const-label">
+            Workflow Title
+            <input
+              type="text"
+              name="title"
+              className="approval-note"
+              placeholder="e.g. Euroblend dry-run copy check for Classic Ube Latte"
+              required
+              disabled={isPending}
+            />
+          </label>
+
+          <label className="const-label">
+            Plan Summary (canonicalized & SHA-256 hashed)
+            <textarea
+              name="summary"
+              className="const-textarea"
+              rows={3}
+              placeholder="Describe the exact bounded action to review before execution."
+              required
+              disabled={isPending}
+            />
+          </label>
+
+          <div className="composer-options">
+            <label className="checkbox-label">
+              <input type="checkbox" name="externalWrites" disabled={isPending} />
+              Requires external writes
+            </label>
+            <label className="checkbox-label">
+              <input type="checkbox" name="requiresMfa" disabled={isPending} />
+              Force MFA gate (GLB-SEC-004)
+            </label>
+          </div>
+
+          <div className="approval-actions" style={{ marginTop: "0.2rem" }}>
+            <button
+              type="submit"
+              className="btn-approve"
+              disabled={isPending || projects.length === 0}
+            >
+              {isPending ? "Hashing & Queueing…" : "Queue Draft Plan"}
+            </button>
+            {!ownerMfaVerified && (
+              <span style={{ fontSize: "0.78rem", color: "#5c5347", alignSelf: "center" }}>
+                High/critical or MFA-flagged drafts require AAL2 above.
+              </span>
+            )}
+          </div>
+        </form>
+
+        {state && (
+          <div
+            className={`approval-feedback ${
+              state.ok ? "approval-ok" : "approval-err"
+            }`}
+          >
+            {state.message}
+          </div>
+        )}
+      </div>
+
+      {workflows.length === 0 ? (
+        <div className="card" style={{ fontSize: "0.88rem", color: "#5c5347" }}>
+          No workflows recorded in Sydney yet.
+        </div>
+      ) : (
+        <div className="theatre-list">
+          {workflows.map((wf) => {
+            const wfSteps = stepsByWorkflow.get(wf.id) ?? [];
+            const wfArtifacts = artifactsByWorkflow.get(wf.id) ?? [];
+            return (
+              <article className="card" key={wf.id}>
+                <div className="meta-row" style={{ marginTop: 0, marginBottom: "0.4rem" }}>
+                  <span className={stateBadgeClass(wf.state)}>{wf.state}</span>
+                  <span className="badge">
+                    {projectKeyById.get(wf.project_id) ?? "project"}
+                  </span>
+                  <span className="badge">
+                    attempts: {wf.attempt_count}/{wf.max_attempts}
+                  </span>
+                </div>
+
+                <h3 className="card-title">{wf.title}</h3>
+                <div className="mono" style={{ marginTop: "0.3rem" }}>
+                  key: {wf.idempotency_key} · requested_by: {wf.requested_by}
+                </div>
+                {wf.current_plan_hash && (
+                  <div className="mono" style={{ marginTop: "0.18rem" }}>
+                    plan_hash: {wf.current_plan_hash}
+                  </div>
+                )}
+                {wf.last_error_code && (
+                  <div className="approval-feedback approval-err">
+                    {wf.last_error_code}: {wf.last_error_message ?? "Error"}
+                  </div>
+                )}
+
+                {wfSteps.length > 0 && (
+                  <div style={{ marginTop: "0.75rem" }}>
+                    <div className="kpi-label" style={{ marginBottom: "0.35rem" }}>
+                      Recorded Steps ({wfSteps.length})
+                    </div>
+                    <div className="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>#</th>
+                            <th>Step</th>
+                            <th>Capability</th>
+                            <th>State</th>
+                            <th>Model</th>
+                            <th>Cost</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {wfSteps.map((st) => (
+                            <tr key={st.id}>
+                              <td className="mono">{st.step_index}</td>
+                              <td className="mono">{st.step_key}</td>
+                              <td className="mono">{st.capability_id}</td>
+                              <td>
+                                <span className={stateBadgeClass(st.state)}>
+                                  {st.state}
+                                </span>
+                              </td>
+                              <td className="mono">
+                                {st.provider_model_used ?? "—"}
+                              </td>
+                              <td className="mono">${Number(st.cost_usd).toFixed(4)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {wfArtifacts.length > 0 && (
+                  <div style={{ marginTop: "0.7rem" }}>
+                    <div className="kpi-label" style={{ marginBottom: "0.35rem" }}>
+                      Evidence Artifacts ({wfArtifacts.length})
+                    </div>
+                    <div className="meta-row" style={{ marginTop: 0 }}>
+                      {wfArtifacts.map((art) => (
+                        <span className="badge badge-ok" key={art.id}>
+                          {art.artifact_kind}: {art.content_sha256.slice(0, 10)}…
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div
+                  className="mono"
+                  style={{ marginTop: "0.65rem", fontSize: "0.72rem" }}
+                >
+                  created: {new Date(wf.created_at).toISOString()} · updated:{" "}
+                  {new Date(wf.updated_at).toISOString()}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}

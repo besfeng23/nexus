@@ -1,6 +1,7 @@
 import { fetchNexusOverview } from "@/lib/nexus-db";
 import { getOwnerSessionFromRequest } from "@/lib/owner-auth";
 import { ApprovalInbox } from "@/app/components/approval-inbox";
+import { BuildTheatre } from "@/app/components/build-theatre";
 import { ConstitutionEditor } from "@/app/components/constitution-editor";
 import {
   OwnerSignInCard,
@@ -118,8 +119,8 @@ export default async function PandoraCommandPage() {
           <div className="kpi-value">{data.configured ? data.counts.chiefs : "—"}</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-label">LLM Providers</div>
-          <div className="kpi-value">{data.configured ? data.counts.providers : "—"}</div>
+          <div className="kpi-label">Workflows</div>
+          <div className="kpi-value">{data.configured ? data.counts.workflows : "—"}</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">Models</div>
@@ -142,6 +143,14 @@ export default async function PandoraCommandPage() {
           <ApprovalInbox
             pendingPlans={data.pendingPlans}
             recentApprovals={data.recentApprovals}
+            ownerMfaVerified={auth.session.mfaVerified}
+          />
+
+          <BuildTheatre
+            projects={data.projects}
+            workflows={data.workflows}
+            steps={data.workflowSteps}
+            artifacts={data.evidenceArtifacts}
             ownerMfaVerified={auth.session.mfaVerified}
           />
 
