@@ -33,6 +33,9 @@ jobs:
         working-directory: apps/command-web
         run: pnpm exec tsc --noEmit
 
+      - name: Check worker dry-run script
+        run: node --check scripts/worker-dry-run.mjs
+
       - name: Build command-web
         working-directory: apps/command-web
         run: pnpm build
