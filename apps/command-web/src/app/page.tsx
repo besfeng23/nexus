@@ -1,4 +1,10 @@
 import { fetchNexusOverview } from "@/lib/nexus-db";
+import { getOwnerSessionFromRequest } from "@/lib/owner-auth";
+import { ApprovalInbox } from "@/app/components/approval-inbox";
+import {
+  OwnerSignInCard,
+  OwnerSignOutButton,
+} from "@/app/components/owner-auth-card";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -11,6 +17,43 @@ function effectBadgeClass(effect: string) {
 }
 
 export default async function PandoraCommandPage() {
+  const auth = await getOwnerSessionFromRequest();
+
+  if (!auth.ok) {
+    return (
+      <main className="nexus-shell">
+        <header className="nexus-header">
+          <div>
+            <p className="nexus-eyebrow">
+              Pandora Command · Nexus Control Plane
+            </p>
+            <h1 className="nexus-title">Governance & Orchestration</h1>
+            <p className="nexus-subtitle">
+              Sydney <code>nexus</code> schema · Force RLS · Zero AWS ·
+              Fail-closed owner gate
+            </p>
+          </div>
+          <div className="nexus-status-pill">
+            <span className="dot dot-warn" />
+            {auth.reason === "unconfigured"
+              ? "Auth Unconfigured"
+              : "Auth Required"}
+          </div>
+        </header>
+
+        <OwnerSignInCard
+          statusMessage={auth.message}
+          isUnconfigured={auth.reason === "unconfigured"}
+        />
+
+        <footer className="nexus-footer">
+          <span>nexus.sincera.chat · Vercel mbanatao/nexus</span>
+          <span>Zero control-plane data exposed without owner auth</span>
+        </footer>
+      </main>
+    );
+  }
+
   const data = await fetchNexusOverview();
   const chiefByProject = new Map(data.chiefs.map((c) => [c.project_id, c]));
   const modelsByProvider = new Map<string, typeof data.models>();
@@ -28,31 +71,31 @@ export default async function PandoraCommandPage() {
           <p className="nexus-eyebrow">Pandora Command · Nexus Control Plane</p>
           <h1 className="nexus-title">Governance & Orchestration</h1>
           <p className="nexus-subtitle">
-            Sydney <code>nexus</code> schema · Force RLS · Zero AWS · Canonical
-            Memory mediated
+            Signed in as <code>{auth.session.email || auth.session.userId}</code>{" "}
+            · {auth.session.mfaVerified ? "MFA verified (AAL2)" : "AAL1 session"}
           </p>
         </div>
-        <div className="nexus-status-pill">
-          <span
-            className={`dot ${
-              data.configured && !data.error ? "dot-ok" : "dot-warn"
-            }`}
-          />
-          {data.configured && !data.error
-            ? "Live Readback"
-            : data.configured
-              ? "Readback Error"
-              : "Awaiting Env Vars"}
+        <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
+          <div className="nexus-status-pill">
+            <span
+              className={`dot ${
+                data.configured && !data.error ? "dot-ok" : "dot-warn"
+              }`}
+            />
+            {data.configured && !data.error
+              ? "Live Readback"
+              : data.configured
+                ? "Readback Error"
+                : "Awaiting Env Vars"}
+          </div>
+          <OwnerSignOutButton />
         </div>
       </header>
 
       {(!data.configured || data.error) && (
         <div className="banner">
           <strong>Live database readback is not active yet.</strong>{" "}
-          {data.error} Add <code>NEXUS_SUPABASE_URL</code> and{" "}
-          <code>NEXUS_SUPABASE_SERVICE_ROLE_KEY</code> in Vercel project{" "}
-          <code>mbanatao/nexus</code> environment variables (Production) and
-          redeploy. No mock or placeholder rows are shown.
+          {data.error}
         </div>
       )}
 
@@ -87,6 +130,12 @@ export default async function PandoraCommandPage() {
 
       {data.configured && !data.error && (
         <>
+          <ApprovalInbox
+            pendingPlans={data.pendingPlans}
+            recentApprovals={data.recentApprovals}
+            ownerMfaVerified={auth.session.mfaVerified}
+          />
+
           <section className="section">
             <h2 className="section-title">Active Pilot Projects</h2>
             <div className="card-grid">

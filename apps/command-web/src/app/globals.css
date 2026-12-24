@@ -250,3 +250,103 @@ tr:last-child td {
   justify-content: space-between;
   gap: 0.5rem;
 }
+
+.plan-body {
+  margin: 0.7rem 0 0;
+  padding: 0.75rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-sand);
+  background: var(--bg-ivory);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  overflow-x: auto;
+  color: var(--ink-espresso);
+}
+
+.approval-note {
+  width: 100%;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--border-sand);
+  border-radius: 8px;
+  background: var(--bg-ivory);
+  color: var(--ink-espresso);
+  font-size: 0.85rem;
+}
+
+.approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.65rem;
+}
+
+.btn-approve,
+.btn-reject {
+  cursor: pointer;
+  padding: 0.5rem 0.95rem;
+  border-radius: 8px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  border: 1px solid transparent;
+}
+
+.btn-approve {
+  background: var(--status-ok);
+  color: #ffffff;
+}
+
+.btn-reject {
+  background: transparent;
+  color: var(--status-deny);
+  border-color: rgba(127, 46, 43, 0.45);
+}
+
+.btn-approve:disabled,
+.btn-reject:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.approval-feedback {
+  margin-top: 0.65rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 8px;
+  font-size: 0.82rem;
+}
+
+.approval-ok {
+  background: rgba(46, 90, 62, 0.08);
+  border: 1px solid rgba(46, 90, 62, 0.3);
+  color: var(--status-ok);
+}
+
+.approval-err {
+  background: rgba(127, 46, 43, 0.08);
+  border: 1px solid rgba(127, 46, 43, 0.3);
+  color: var(--status-deny);
+}
+
+.auth-card {
+  max-width: 460px;
+}
+
+.auth-form {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.btn-signout {
+  cursor: pointer;
+  padding: 0.36rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-sand);
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.btn-signout:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}

@@ -1,3 +1,6 @@
+import { verifyPlanHash } from "@/lib/canonical-hash";
+import type { VerifiedOwnerSession } from "@/lib/owner-auth";
+
 export interface NexusProject {
   id: string;
   project_key: string;
@@ -58,6 +61,50 @@ export interface NexusPolicyRule {
   rationale: string;
 }
 
+export interface NexusWorkflow {
+  id: string;
+  project_id: string;
+  idempotency_key: string;
+  title: string;
+  state: string;
+  requested_by: string;
+  current_plan_hash: string | null;
+}
+
+export interface NexusExecutionPlan {
+  id: string;
+  org_id: string;
+  project_id: string;
+  workflow_id: string;
+  plan_version: number;
+  plan_body: Record<string, unknown>;
+  plan_hash: string;
+  risk_tier: string;
+  requires_mfa: boolean;
+  policy_version: string;
+  status: string;
+  created_at: string;
+}
+
+export interface NexusApproval {
+  id: string;
+  execution_plan_id: string;
+  bound_plan_hash: string;
+  decision: string;
+  approver_user_id: string;
+  mfa_verified: boolean;
+  note: string | null;
+  decided_at: string;
+}
+
+export interface NexusPendingPlanView extends NexusExecutionPlan {
+  project_key: string;
+  workflow_title: string;
+  requested_by: string;
+  hash_verified: boolean;
+  computed_hash: string;
+}
+
 export interface NexusOverview {
   configured: boolean;
   fetchedAt: string;
@@ -77,6 +124,8 @@ export interface NexusOverview {
   models: NexusModel[];
   activeConstitution: NexusConstitution | null;
   policyRules: NexusPolicyRule[];
+  pendingPlans: NexusPendingPlanView[];
+  recentApprovals: NexusApproval[];
 }
 
 function getConfig() {
@@ -104,7 +153,8 @@ async function queryNexus<T>(
     cache: "no-store",
   });
   if (!res.ok) {
-    throw new Error(`Nexus REST ${path} failed with HTTP ${res.status}`);
+    // Do not leak raw REST query paths in user-facing error messages.
+    throw new Error(`Nexus database read failed (HTTP ${res.status}).`);
   }
   return (await res.json()) as T[];
 }
@@ -134,6 +184,8 @@ export async function fetchNexusOverview(): Promise<NexusOverview> {
       models: [],
       activeConstitution: null,
       policyRules: [],
+      pendingPlans: [],
+      recentApprovals: [],
     };
   }
 
@@ -145,7 +197,9 @@ export async function fetchNexusOverview(): Promise<NexusOverview> {
       models,
       constitutions,
       policyRules,
-      pendingApprovals,
+      workflows,
+      pendingExecPlans,
+      recentApprovals,
     ] = await Promise.all([
       queryNexus<NexusProject>(
         url,
@@ -177,12 +231,40 @@ export async function fetchNexusOverview(): Promise<NexusOverview> {
         key,
         "policy_rules?select=id,project_id,rule_key,precedence_layer,effect,capability_pattern,resource_pattern,rationale&order=rule_key.asc"
       ),
-      queryNexus<{ id: string }>(
+      queryNexus<NexusWorkflow>(
         url,
         key,
-        "approvals?select=id&decision=eq.pending"
+        "workflows?select=id,project_id,idempotency_key,title,state,requested_by,current_plan_hash&order=created_at.desc"
+      ),
+      queryNexus<NexusExecutionPlan>(
+        url,
+        key,
+        "execution_plans?select=id,org_id,project_id,workflow_id,plan_version,plan_body,plan_hash,risk_tier,requires_mfa,policy_version,status,created_at&status=eq.pending&order=created_at.desc"
+      ),
+      queryNexus<NexusApproval>(
+        url,
+        key,
+        "approvals?select=id,execution_plan_id,bound_plan_hash,decision,approver_user_id,mfa_verified,note,decided_at&order=decided_at.desc&limit=10"
       ),
     ]);
+
+    const projectKeyById = new Map(projects.map((p) => [p.id, p.project_key]));
+    const wfById = new Map(workflows.map((w) => [w.id, w]));
+
+    const pendingPlans: NexusPendingPlanView[] = await Promise.all(
+      pendingExecPlans.map(async (plan) => {
+        const wf = wfById.get(plan.workflow_id);
+        const hashCheck = await verifyPlanHash(plan.plan_body, plan.plan_hash);
+        return {
+          ...plan,
+          project_key: projectKeyById.get(plan.project_id) ?? "unknown",
+          workflow_title: wf?.title ?? "Untitled workflow",
+          requested_by: wf?.requested_by ?? "unknown",
+          hash_verified: hashCheck.valid,
+          computed_hash: hashCheck.computedHash,
+        };
+      })
+    );
 
     return {
       configured: true,
@@ -194,7 +276,7 @@ export async function fetchNexusOverview(): Promise<NexusOverview> {
         models: models.length,
         constitutions: constitutions.length,
         policyRules: policyRules.length,
-        pendingApprovals: pendingApprovals.length,
+        pendingApprovals: pendingPlans.length,
       },
       projects,
       chiefs,
@@ -202,6 +284,8 @@ export async function fetchNexusOverview(): Promise<NexusOverview> {
       models,
       activeConstitution: constitutions[0] ?? null,
       policyRules,
+      pendingPlans,
+      recentApprovals,
     };
   } catch (err) {
     return {
@@ -223,6 +307,143 @@ export async function fetchNexusOverview(): Promise<NexusOverview> {
       models: [],
       activeConstitution: null,
       policyRules: [],
+      pendingPlans: [],
+      recentApprovals: [],
     };
   }
+}
+
+export interface DecisionInput {
+  planId: string;
+  expectedPlanHash: string;
+  decision: "approved" | "rejected";
+  owner: VerifiedOwnerSession;
+  note?: string;
+}
+
+export interface DecisionResult {
+  ok: boolean;
+  message: string;
+}
+
+/**
+ * Atomic, hash-verified approval execution via Postgres RPC `nexus.decide_execution_plan`.
+ * Enforces GLB-SEC-004 (MFA) on BOTH approve and reject, and passes owner aliases
+ * (userId + email) for GLB-SEC-003 self-approval checks.
+ */
+export async function decideExecutionPlan(
+  input: DecisionInput
+): Promise<DecisionResult> {
+  const { url, key } = getConfig();
+  if (!url || !key) {
+    return {
+      ok: false,
+      message: "Missing NEXUS_SUPABASE_URL or NEXUS_SUPABASE_SERVICE_ROLE_KEY.",
+    };
+  }
+
+  let plan: NexusExecutionPlan | undefined;
+  try {
+    const plans = await queryNexus<NexusExecutionPlan>(
+      url,
+      key,
+      `execution_plans?select=id,plan_body,plan_hash,requires_mfa,status&id=eq.${encodeURIComponent(input.planId)}&limit=1`
+    );
+    plan = plans[0];
+  } catch {
+    return {
+      ok: false,
+      message: "Unable to read execution plan for hash verification (fail-closed).",
+    };
+  }
+
+  if (!plan) {
+    return { ok: false, message: "Execution plan not found." };
+  }
+  if (plan.status !== "pending") {
+    return {
+      ok: false,
+      message: `Plan is already ${plan.status}; no action taken.`,
+    };
+  }
+  if (plan.plan_hash !== input.expectedPlanHash) {
+    return {
+      ok: false,
+      message: "Plan hash mismatch against submitted form — blocked (fail-closed).",
+    };
+  }
+
+  const hashCheck = await verifyPlanHash(plan.plan_body, plan.plan_hash);
+  if (!hashCheck.valid) {
+    return {
+      ok: false,
+      message: `Canonical plan_body SHA-256 mismatch (computed ${hashCheck.computedHash.slice(0, 12)}… vs stored ${plan.plan_hash.slice(0, 12)}…) — blocked (fail-closed).`,
+    };
+  }
+
+  // GLB-SEC-004: enforce verified MFA on BOTH approve and reject
+  if (plan.requires_mfa && !input.owner.mfaVerified) {
+    return {
+      ok: false,
+      message:
+        "GLB-SEC-004: This plan requires a verified MFA (AAL2/TOTP/WebAuthn) owner session to approve or reject.",
+    };
+  }
+
+  const approverAliases = [input.owner.userId, input.owner.email].filter(Boolean);
+
+  const rpcRes = await fetch(`${url}/rest/v1/rpc/decide_execution_plan`, {
+    method: "POST",
+    headers: {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      "Content-Profile": "nexus",
+      "Accept-Profile": "nexus",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      p_plan_id: input.planId,
+      p_expected_plan_hash: input.expectedPlanHash,
+      p_decision: input.decision,
+      p_approver_user_id: input.owner.userId,
+      p_mfa_verified: input.owner.mfaVerified,
+      p_mfa_amr: input.owner.mfaAmr,
+      p_note: input.note?.trim() || null,
+      p_approver_aliases: approverAliases,
+    }),
+    cache: "no-store",
+  });
+
+  if (!rpcRes.ok) {
+    const errText = await rpcRes.text();
+    if (rpcRes.status === 404 || errText.includes("PGRST202")) {
+      return {
+        ok: false,
+        message:
+          "RPC nexus.decide_execution_plan is not deployed yet. Apply sql/002_approval_inbox_hardening.sql first.",
+      };
+    }
+    if (rpcRes.status === 403 || errText.includes("42501")) {
+      return {
+        ok: false,
+        message:
+          "Permission denied: ensure EXECUTE on nexus.decide_execution_plan is granted to service_role and policy checks pass.",
+      };
+    }
+    return {
+      ok: false,
+      message: `Atomic decision RPC failed (HTTP ${rpcRes.status}).`,
+    };
+  }
+
+  const rpcJson = (await rpcRes.json()) as {
+    decision?: string;
+    bound_plan_hash?: string;
+    workflow_state?: string;
+  };
+
+  return {
+    ok: true,
+    message: `Atomically ${rpcJson.decision ?? input.decision} (bound to ${(rpcJson.bound_plan_hash ?? plan.plan_hash).slice(0, 12)}…) → workflow ${rpcJson.workflow_state ?? "updated"}.`,
+  };
 }
