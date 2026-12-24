@@ -81,6 +81,9 @@ export interface NexusWorkflow {
   lease_expires_at: string | null;
   attempt_count: number;
   max_attempts: number;
+  lease_retry_count?: number;
+  max_lease_retries?: number;
+  dead_letter_reason?: string | null;
   last_error_code: string | null;
   last_error_message: string | null;
   created_at: string;
@@ -285,7 +288,7 @@ export async function fetchNexusOverview(): Promise<NexusOverview> {
       queryNexus<NexusWorkflow>(
         url,
         key,
-        "workflows?select=id,org_id,project_id,idempotency_key,title,state,requested_by,constitution_version_id,current_plan_hash,lease_owner,lease_expires_at,attempt_count,max_attempts,last_error_code,last_error_message,created_at,updated_at&order=created_at.desc&limit=25"
+        "workflows?select=id,org_id,project_id,idempotency_key,title,state,requested_by,constitution_version_id,current_plan_hash,lease_owner,lease_expires_at,attempt_count,max_attempts,lease_retry_count,max_lease_retries,dead_letter_reason,last_error_code,last_error_message,created_at,updated_at&order=created_at.desc&limit=25"
       ),
       queryNexus<NexusWorkflowStep>(
         url,
@@ -1330,4 +1333,61 @@ export async function fetchWorkerHealth(orgId = "mbanatao"): Promise<WorkerHealt
   } catch {
     return null;
   }
+}
+
+// --- Phase 5 surgical additions (append-only): dead-letter reaper & AAL2 retry ---
+
+export interface ReapExpiredLeasesResult {
+  org_id: string;
+  reaped_count: number;
+  dead_lettered_count: number;
+  dead_lettered_ids: string[];
+}
+
+export async function reapExpiredWorkflowLeases(
+  orgId = "mbanatao",
+  limit = 25
+): Promise<ReapExpiredLeasesResult> {
+  const res = await callNexusRpc<ReapExpiredLeasesResult>(
+    "reap_expired_workflow_leases",
+    {
+      p_org_id: orgId,
+      p_limit: limit,
+    }
+  );
+  return {
+    org_id: res?.org_id ?? orgId,
+    reaped_count: Number(res?.reaped_count ?? 0),
+    dead_lettered_count: Number(res?.dead_lettered_count ?? 0),
+    dead_lettered_ids: Array.isArray(res?.dead_lettered_ids)
+      ? res.dead_lettered_ids
+      : [],
+  };
+}
+
+export interface RetryDeadLetterWorkflowResult {
+  workflow_id: string;
+  previous_state: string;
+  new_state: string;
+  lease_retry_count: number;
+  dead_letter_reason: string | null;
+  actor_user_id: string;
+  reason: string;
+}
+
+export async function retryDeadLetterWorkflow(params: {
+  workflowId: string;
+  actorUserId: string;
+  mfaVerified: boolean;
+  reason?: string | null;
+}): Promise<RetryDeadLetterWorkflowResult> {
+  return callNexusRpc<RetryDeadLetterWorkflowResult>(
+    "owner_retry_dead_letter_workflow",
+    {
+      p_workflow_id: params.workflowId,
+      p_actor_user_id: params.actorUserId,
+      p_mfa_verified: params.mfaVerified,
+      p_reason: params.reason ?? null,
+    }
+  );
 }

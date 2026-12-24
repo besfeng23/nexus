@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
+import { useRouter } from "next/navigation";
 import { AuditTimelineDrawer } from "@/app/components/audit-timeline-drawer";
 import {
   submitNewWorkflowOrder,
@@ -23,6 +24,106 @@ function stateBadgeClass(state: string): string {
   if (s === "failed" || s === "cancelled" || s === "blocked")
     return "badge badge-deny";
   return "badge badge-warn";
+}
+
+
+function DeadLetterRetryControls({
+  wf,
+  ownerMfaVerified,
+}: {
+  wf: NexusWorkflow;
+  ownerMfaVerified: boolean;
+}) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(
+    null
+  );
+
+  const retryable =
+    wf.state === "Escalated" || wf.state === "Blocked" || wf.state === "Failed";
+  if (!retryable) return null;
+
+  const leaseRetryCount = wf.lease_retry_count ?? 0;
+  const maxLeaseRetries = wf.max_lease_retries ?? 3;
+
+  async function handleRetry() {
+    if (!ownerMfaVerified || busy) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/workflows/${encodeURIComponent(wf.id)}/retry`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: "Manual AAL2 retry from Build Theatre" }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        message?: string;
+      };
+      if (!res.ok || !data.ok) {
+        setFeedback({
+          ok: false,
+          message: data.message || data.error || `Retry failed (HTTP ${res.status}).`,
+        });
+      } else {
+        setFeedback({
+          ok: true,
+          message: "Workflow reset to Authorized (lease retries cleared).",
+        });
+        router.refresh();
+      }
+    } catch {
+      setFeedback({ ok: false, message: "Network error while retrying workflow." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="dead-letter-box">
+      <div className="dead-letter-meta">
+        <span className="badge badge-dead-letter">
+          {wf.state === "Escalated" ? "Dead-letter" : wf.state} · {leaseRetryCount}/{maxLeaseRetries} leases
+        </span>
+        {wf.dead_letter_reason && (
+          <span className="mono dead-letter-reason">
+            reason: {wf.dead_letter_reason}
+          </span>
+        )}
+      </div>
+      <div className="dead-letter-retry-row">
+        <button
+          type="button"
+          className="btn-retry-dead-letter"
+          disabled={!ownerMfaVerified || busy}
+          title={
+            ownerMfaVerified
+              ? "Reset lease retry counter and re-authorize workflow"
+              : "AAL2 MFA required to retry dead-lettered workflows"
+          }
+          onClick={handleRetry}
+        >
+          {busy ? "Retrying…" : "Retry (AAL2)"}
+        </button>
+        {!ownerMfaVerified && (
+          <span className="dead-letter-hint">
+            Step up to AAL2 MFA above to enable manual retry.
+          </span>
+        )}
+      </div>
+      {feedback && (
+        <div
+          className={`approval-feedback ${
+            feedback.ok ? "approval-ok" : "approval-err"
+          }`}
+        >
+          {feedback.message}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function WorkflowLifecycleControls({ wf }: { wf: NexusWorkflow }) {
@@ -357,6 +458,7 @@ export function BuildTheatre({
                   </div>
                 )}
 
+                <DeadLetterRetryControls wf={wf} ownerMfaVerified={ownerMfaVerified} />
                 <WorkflowLifecycleControls wf={wf} />
                 {wf.state !== "Completed" && wf.state !== "Cancelled" && (
                   <RevisePlanControls

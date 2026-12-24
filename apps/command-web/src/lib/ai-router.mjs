@@ -277,7 +277,10 @@ export async function routeAiCall(params) {
       continue;
     }
 
-    const reservation = await reserveBudget({ tier });
+    const callStartedAt = params.startedAt ? new Date(params.startedAt) : new Date();
+    const estInTokens = estimateTokensFromText(systemPrompt) + estimateTokensFromText(userPrompt);
+    const estCostUsd = calculateCallCostUsd(model, estInTokens, maxOutputTokens, callStartedAt);
+    const reservation = await reserveBudget({ tier, provider, model, estimatedCostUsd: estCostUsd, startedAt: callStartedAt });
     if (!reservation || reservation.allowed !== true) {
       const reason = reservation?.reason ?? "reserve_failed";
       trail.push({ provider, model, status: "reserve_denied", reason });
@@ -313,7 +316,7 @@ export async function routeAiCall(params) {
         // Conservative: assume the full requested output budget when usage is missing.
         outputTokens = Math.max(estimateTokensFromText(result.text), 0);
       }
-      const costUsd = calculateCallCostUsd(model, inputTokens, outputTokens);
+      const costUsd = calculateCallCostUsd(model, inputTokens, outputTokens, callStartedAt);
       const settled = await settleCall({
         tier, provider, model, status: "ok", httpStatus: result.httpStatus, latencyMs: result.latencyMs,
         failoverReason: lastFailure, inputTokens, outputTokens, estimated, costUsd,

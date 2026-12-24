@@ -1049,3 +1049,69 @@ tr:last-child td {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* Phase 5: Dead-letter / Escalated badge & AAL2 Retry controls (mobile-safe 390px) */
+.badge-dead-letter {
+  background: #fdf0ea;
+  color: #9b3519;
+  border-color: #e6b3a1;
+  font-weight: 600;
+}
+
+.dead-letter-box {
+  margin-top: 0.65rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid #e6c6b8;
+  background: #fcf6f2;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.dead-letter-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.6rem;
+}
+
+.dead-letter-reason {
+  font-size: 0.76rem;
+  color: #7c3522;
+  word-break: break-word;
+}
+
+.dead-letter-retry-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.btn-retry-dead-letter {
+  appearance: none;
+  border: 1px solid #9b3519;
+  background: #9b3519;
+  color: #fffdf9;
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.42rem 0.85rem;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.btn-retry-dead-letter:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.dead-letter-hint {
+  font-size: 0.76rem;
+  color: #6b5d4f;
+}
+
+@media (max-width: 640px) {
+  .btn-retry-dead-letter {
+    width: 100%;
+  }
+}

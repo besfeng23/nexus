@@ -4,10 +4,14 @@ import { verifyCronBearer } from "@/lib/cron-auth";
 import { getNexusRpcConfig } from "@/lib/worker-auth";
 import {
   fetchWorkerFleetStatus,
+  reapExpiredWorkflowLeases,
   recordWorkerHeartbeat,
-  recoverExpiredLeases,
 } from "@/lib/nexus-db";
 import { routeAiCall, TIERS, type ReservationResult } from "@/lib/ai-router.mjs";
+import {
+  EUROBLEND_GUARDRAIL_RULE_ID,
+  evaluateBrandGuardrails,
+} from "@/lib/brand-guardrails.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -42,22 +46,70 @@ async function callNexusRpcRaw(
   return (await res.json()) as Record<string, unknown>;
 }
 
-function runSafeBuiltInCheck(planBody: Record<string, unknown>) {
-  if (planBody.action === "dry_run_brand_guardrail_check") {
+async function resolveProjectKey(
+  db: { url: string; key: string },
+  claim: Record<string, unknown>
+): Promise<string | null> {
+  if (typeof claim.project_key === "string" && claim.project_key.trim()) {
+    return claim.project_key.trim().toLowerCase();
+  }
+  const projectId =
+    typeof claim.project_id === "string" ? claim.project_id.trim() : "";
+  if (!projectId) return null;
+  try {
+    const res = await fetch(
+      `${db.url}/rest/v1/projects?select=project_key&id=eq.${encodeURIComponent(projectId)}&limit=1`,
+      {
+        headers: {
+          apikey: db.key,
+          Authorization: `Bearer ${db.key}`,
+          "Accept-Profile": "nexus",
+        },
+        cache: "no-store",
+      }
+    );
+    if (!res.ok) return null;
+    const rows = (await res.json()) as Array<{ project_key?: string }>;
+    const key = rows?.[0]?.project_key?.trim().toLowerCase();
+    return key || null;
+  } catch {
+    return null;
+  }
+}
+
+function getRequiredBrandTerms(planBody: Record<string, unknown>): string[] {
+  const raw = planBody.allowed_brand_terms ?? planBody.required_brand_terms;
+  if (!Array.isArray(raw)) return [];
+  return raw.map((t) => String(t ?? "").trim()).filter(Boolean);
+}
+
+function runSafeBuiltInCheck(
+  projectKey: string | null,
+  planBody: Record<string, unknown>
+) {
+  if (
+    planBody.action === "dry_run_brand_guardrail_check" ||
+    (projectKey === "euroblend" &&
+      planBody.guardrail_rule === EUROBLEND_GUARDRAIL_RULE_ID)
+  ) {
     const sample = String(planBody.sample_copy || "");
-    const lower = sample.toLowerCase();
-    const violations: string[] = [];
-    if (lower.includes("croillo")) violations.push("forbidden_term:Croillo");
-    if (lower.includes("1064")) violations.push("forbidden_term:1064");
-    if (!lower.includes("criollo")) violations.push("missing_required_term:Criollo");
+    const guard = evaluateBrandGuardrails({
+      projectKey,
+      text: sample,
+      ruleId: EUROBLEND_GUARDRAIL_RULE_ID,
+      requiredBrandTerms: getRequiredBrandTerms(planBody),
+    });
     return {
       stepKey: "brand_guardrail_check",
       capabilityId: "nexus.guardrail.brand_check",
-      passed: violations.length === 0,
+      passed: guard.ok,
+      blockedReason: guard.reason,
+      isEuroblendGuardrail: guard.applied,
       output: {
-        checked_project: String(planBody.target_project || "unknown"),
-        violations,
-        passed: violations.length === 0,
+        checked_project: projectKey ?? String(planBody.target_project || "unknown"),
+        rule_id: guard.rule_id,
+        violations: guard.violations,
+        passed: guard.ok,
       },
     };
   }
@@ -66,6 +118,8 @@ function runSafeBuiltInCheck(planBody: Record<string, unknown>) {
     stepKey: "cron_verified_readback",
     capabilityId: "nexus.worker.execute_step",
     passed: true,
+    blockedReason: null as string | null,
+    isEuroblendGuardrail: false,
     output: {
       handled_by: CRON_WORKER_ID,
       plan_action: typeof planBody.action === "string" ? planBody.action : "default",
@@ -92,12 +146,13 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
     );
   }
 
-  let recoveredLeases = 0;
+  let reapedCount = 0;
+  let deadLetteredCount = 0;
   let finalStatus: "idle" | "busy" | "paused" | "error" = "idle";
   let finalError: string | null = null;
 
   try {
-    // 1. Check in heartbeat + recover expired leases
+    // 1. Check in heartbeat + authoritative expired-lease reaper (bounded retries -> Escalated)
     await recordWorkerHeartbeat({
       workerId: CRON_WORKER_ID,
       orgId: DEFAULT_ORG_ID,
@@ -107,8 +162,10 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
       metadata: { trigger: request.method === "GET" ? "vercel_cron" : "http_post" },
     });
 
-    const recovered = await recoverExpiredLeases(DEFAULT_ORG_ID, 25);
-    recoveredLeases = Array.isArray(recovered) ? recovered.length : 0;
+    const reapRes = await reapExpiredWorkflowLeases(DEFAULT_ORG_ID, 25);
+    reapedCount = reapRes.reaped_count;
+    deadLetteredCount = reapRes.dead_lettered_count;
+    const recoveredLeases = reapedCount + deadLetteredCount;
 
     // 2. Respect kill switch
     const fleet = await fetchWorkerFleetStatus(DEFAULT_ORG_ID);
@@ -120,12 +177,17 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
         status: "paused",
         activeWorkflowId: null,
         lastError: null,
-        metadata: { recovered_leases: recoveredLeases },
+        metadata: {
+          reaped_count: reapedCount,
+          dead_lettered_count: deadLetteredCount,
+        },
       });
       return NextResponse.json(
         {
           ok: true,
           action: "paused",
+          reaped_count: reapedCount,
+          dead_lettered_count: deadLetteredCount,
           recovered_leases: recoveredLeases,
           worker_id: CRON_WORKER_ID,
         },
@@ -146,6 +208,8 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
         {
           ok: true,
           action: "idle_no_work",
+          reaped_count: reapedCount,
+          dead_lettered_count: deadLetteredCount,
           recovered_leases: recoveredLeases,
           worker_id: CRON_WORKER_ID,
         },
@@ -154,6 +218,7 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
     }
 
     const workflowId = String(claim.workflow_id);
+    const projectKey = await resolveProjectKey(db, claim);
     const planBody =
       claim.plan_body && typeof claim.plan_body === "object" && !Array.isArray(claim.plan_body)
         ? (claim.plan_body as Record<string, unknown>)
@@ -165,15 +230,18 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
       status: "busy",
       activeWorkflowId: workflowId,
       lastError: null,
-      metadata: { recovered_leases: recoveredLeases },
+      metadata: {
+        reaped_count: reapedCount,
+        dead_lettered_count: deadLetteredCount,
+      },
     });
 
     const rawAiTier =
       typeof planBody.ai_tier === "string" ? planBody.ai_tier.trim().toLowerCase() : "";
     const isAiPlan = (TIERS as string[]).includes(rawAiTier);
 
-    let targetState: "Verifying" | "Failed" = "Verifying";
-    let stepStatus = "completed";
+    let targetState: "Verifying" | "Completed" | "Blocked" | "Failed" = "Verifying";
+    let stepStatus: "Completed" | "Blocked" | "Failed" = "Completed";
     let errorCode: string | null = null;
     let errorMessage: string | null = null;
 
@@ -208,13 +276,13 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
         maxOutputTokens,
         timeoutMs: CRON_AI_TIMEOUT_MS,
         routingChains,
-        reserveBudget: async () => {
+        reserveBudget: async (req) => {
           const r = (await callNexusRpcRaw(db, "reserve_ai_call_budget", {
             p_workflow_id: workflowId,
             p_worker_id: CRON_WORKER_ID,
             p_step_index: 0,
             p_tier: rawAiTier,
-            p_estimated_cost: 0,
+            p_estimated_cost: Number(req?.estimatedCostUsd ?? 0),
           })) as ReservationResult;
           if (r && r.routing_chains) routingChains = r.routing_chains;
           return r;
@@ -242,17 +310,55 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
       });
 
       if (aiRes.outcome === "budget_paused") {
-        // Already transitioned to Paused by reserve/settle RPC; do not overwrite state.
         return NextResponse.json(
           {
             ok: true,
             action: "budget_paused",
             workflow_id: workflowId,
+            reaped_count: reapedCount,
+            dead_lettered_count: deadLetteredCount,
             recovered_leases: recoveredLeases,
             worker_id: CRON_WORKER_ID,
           },
           { status: 200, headers: NO_STORE }
         );
+      }
+
+      const aiOk = aiRes.outcome === "ok";
+      const wantsEuroblendGuardrail =
+        projectKey === "euroblend" &&
+        planBody.guardrail_rule === EUROBLEND_GUARDRAIL_RULE_ID;
+
+      let guardrailResult: ReturnType<typeof evaluateBrandGuardrails> | null = null;
+      if (aiOk && wantsEuroblendGuardrail) {
+        guardrailResult = evaluateBrandGuardrails({
+          projectKey,
+          text: aiRes.text ?? "",
+          ruleId: EUROBLEND_GUARDRAIL_RULE_ID,
+          requiredBrandTerms: getRequiredBrandTerms(planBody),
+        });
+      }
+
+      if (!aiOk) {
+        targetState = "Failed";
+        stepStatus = "Failed";
+        errorCode = aiRes.reason || "ai_step_failed";
+        errorMessage = "Cron AI step did not succeed.";
+      } else if (guardrailResult && !guardrailResult.ok) {
+        targetState = "Blocked";
+        stepStatus = "Blocked";
+        errorCode = guardrailResult.reason || "brand_guardrail_violation";
+        errorMessage = "Euroblend EUR-BRD-001 brand guardrail violation.";
+      } else if (guardrailResult && guardrailResult.ok) {
+        targetState = "Completed";
+        stepStatus = "Completed";
+        errorCode = null;
+        errorMessage = null;
+      } else {
+        targetState = "Verifying";
+        stepStatus = "Completed";
+        errorCode = null;
+        errorMessage = null;
       }
 
       const proofSha = createHash("sha256")
@@ -263,46 +369,63 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
             model: aiRes.model,
             outcome: aiRes.outcome,
             cost_usd: aiRes.costUsd,
+            guardrail: guardrailResult
+              ? {
+                  rule_id: guardrailResult.rule_id,
+                  ok: guardrailResult.ok,
+                  violations: guardrailResult.violations,
+                }
+              : null,
           })
         )
         .digest("hex");
-
-      const ok = aiRes.outcome === "ok";
-      targetState = ok ? "Verifying" : "Failed";
-      stepStatus = ok ? "completed" : "failed";
-      errorCode = ok ? null : aiRes.reason || "ai_step_failed";
-      errorMessage = ok ? null : "Cron AI step did not succeed.";
 
       await callNexusRpcRaw(db, "record_workflow_step_event", {
         p_workflow_id: workflowId,
         p_worker_id: CRON_WORKER_ID,
         p_step_index: 0,
-        p_step_key: "cron_ai_step_0",
-        p_capability_id: "nexus.ai.route",
+        p_step_key: wantsEuroblendGuardrail ? "euroblend_guardrail_ai_step_0" : "cron_ai_step_0",
+        p_capability_id: wantsEuroblendGuardrail
+          ? "nexus.guardrail.brand_check"
+          : "nexus.ai.route",
         p_state: stepStatus,
         p_provider_model_used:
           aiRes.provider && aiRes.model ? `${aiRes.provider}:${aiRes.model}` : null,
         p_cost_usd: aiRes.costUsd ?? 0,
-        p_input_payload: { tier: rawAiTier, worker_id: CRON_WORKER_ID },
+        p_input_payload: {
+          tier: rawAiTier,
+          worker_id: CRON_WORKER_ID,
+          guardrail_rule: wantsEuroblendGuardrail ? EUROBLEND_GUARDRAIL_RULE_ID : null,
+        },
         p_output_payload: {
           outcome: aiRes.outcome,
           attempts: aiRes.attempts,
           input_tokens: aiRes.inputTokens,
           output_tokens: aiRes.outputTokens,
+          guardrail: guardrailResult,
         },
-        p_artifact_kind: "cron_ai_execution_proof",
+        p_artifact_kind: "verification_bundle",
         p_artifact_sha256: proofSha,
       });
     } else {
-      const check = runSafeBuiltInCheck(planBody);
+      const check = runSafeBuiltInCheck(projectKey, planBody);
       const proofSha = createHash("sha256")
         .update(JSON.stringify({ workflow_id: workflowId, step: check.stepKey, output: check.output }))
         .digest("hex");
 
-      targetState = check.passed ? "Verifying" : "Failed";
-      stepStatus = check.passed ? "completed" : "failed";
-      errorCode = check.passed ? null : "guardrail_check_failed";
-      errorMessage = check.passed ? null : "Built-in guardrail check failed.";
+      if (!check.passed) {
+        targetState = check.isEuroblendGuardrail ? "Blocked" : "Failed";
+        stepStatus = check.isEuroblendGuardrail ? "Blocked" : "Failed";
+        errorCode = check.blockedReason || "guardrail_check_failed";
+        errorMessage = check.isEuroblendGuardrail
+          ? "Euroblend EUR-BRD-001 brand guardrail violation."
+          : "Built-in guardrail check failed.";
+      } else {
+        targetState = check.isEuroblendGuardrail ? "Completed" : "Verifying";
+        stepStatus = "Completed";
+        errorCode = null;
+        errorMessage = null;
+      }
 
       await callNexusRpcRaw(db, "record_workflow_step_event", {
         p_workflow_id: workflowId,
@@ -315,7 +438,7 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
         p_cost_usd: 0,
         p_input_payload: { worker_id: CRON_WORKER_ID, plan_action: planBody.action ?? "default" },
         p_output_payload: check.output,
-        p_artifact_kind: "cron_step_execution_proof",
+        p_artifact_kind: check.isEuroblendGuardrail ? "verification_bundle" : "readback",
         p_artifact_sha256: proofSha,
       });
     }
@@ -334,6 +457,8 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
         action: "executed",
         workflow_id: workflowId,
         target_state: targetState,
+        reaped_count: reapedCount,
+        dead_lettered_count: deadLetteredCount,
         recovered_leases: recoveredLeases,
         worker_id: CRON_WORKER_ID,
       },
@@ -346,7 +471,8 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
       {
         ok: false,
         error: "worker_tick_failed",
-        recovered_leases: recoveredLeases,
+        reaped_count: reapedCount,
+        dead_lettered_count: deadLetteredCount,
         worker_id: CRON_WORKER_ID,
       },
       { status: 500, headers: NO_STORE }
@@ -359,7 +485,10 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
         status: finalStatus,
         activeWorkflowId: null,
         lastError: finalError,
-        metadata: { recovered_leases: recoveredLeases },
+        metadata: {
+          reaped_count: reapedCount,
+          dead_lettered_count: deadLetteredCount,
+        },
       });
     } catch {
       // Best-effort heartbeat reset; never leak internal errors.

@@ -24,6 +24,7 @@ export declare function routeAiCall(params: {
   tier: string; systemPrompt?: string | null; userPrompt: string; maxOutputTokens?: number;
   routingChains?: unknown; maxStepRetries?: number; env?: Record<string, string | undefined>;
   fetchImpl?: typeof fetch; timeoutMs?: number;
-  reserveBudget: (info: { tier: string }) => Promise<ReservationResult>;
+  startedAt?: Date | string | number;
+  reserveBudget: (info: { tier: string; provider?: string; model?: string; estimatedCostUsd?: number; startedAt?: Date }) => Promise<ReservationResult>;
   settleCall: (record: SettleRecord) => Promise<{ budget_paused?: boolean; reason?: string | null; [key: string]: unknown } | null | void>;
 }): Promise<RouteResult>;
