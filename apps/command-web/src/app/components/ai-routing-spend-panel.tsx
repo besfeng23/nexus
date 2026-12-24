@@ -22,7 +22,7 @@ const PROVIDER_LABEL: Record<NexusProviderKey, string> = {
 };
 const TIERS: NexusTier[] = ["fast", "balanced", "heavy"];
 const DEFAULT_MODELS: Record<NexusProviderKey, string> = {
-  google_gemini: "gemini-2.5-flash",
+  google_gemini: "gemini-3.5-flash-lite",
   openai: "gpt-4.1",
   anthropic: "claude-sonnet-5-6",
 };

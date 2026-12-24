@@ -71,4 +71,20 @@ assert.match(sql011Src, /grant execute on function nexus\.get_worker_health\(tex
 assert.match(sql011Src, /security definer/i);
 assert.match(sql011Src, /set search_path = nexus, pg_temp/i);
 
-console.log("phase4-verify: ALL 7 CHECKS PASSED");
+// 8. Verify sql/012_phase4b_pg_cron_trigger.sql security & privilege hardening
+const sql012Src = readText("sql/012_phase4b_pg_cron_trigger.sql");
+assert.match(sql012Src, /create or replace function nexus\.trigger_worker_tick\(\)/i, "sql/012 must define nexus.trigger_worker_tick()");
+assert.match(sql012Src, /security definer/i, "sql/012 trigger must be SECURITY DEFINER");
+assert.match(sql012Src, /set search_path = ''/i, "sql/012 trigger must pin search_path = ''");
+assert.match(
+  sql012Src,
+  /revoke all on function nexus\.trigger_worker_tick\(\) from public, anon, authenticated, service_role;/i,
+  "sql/012 must revoke trigger_worker_tick from public, anon, authenticated, service_role"
+);
+assert.match(sql012Src, /timeout_milliseconds := 15000/, "sql/012 must set 15s pg_net timeout");
+assert.match(sql012Src, /nexus_cron_secret/, "sql/012 must read nexus_cron_secret from Vault");
+assert.match(sql012Src, /nexus_vercel_bypass_secret/, "sql/012 must read nexus_vercel_bypass_secret from Vault");
+assert.match(sql012Src, /gemini-3\.5-flash-lite/, "sql/012 must update routing_chains to gemini-3.5-flash-lite");
+assert.match(sql012Src, /gemini-3\.8-flash/, "sql/012 must update routing_chains to gemini-3.8-flash");
+
+console.log("phase4-verify: ALL 8 CHECKS PASSED");

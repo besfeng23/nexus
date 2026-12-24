@@ -28,19 +28,19 @@ export const TIERS = ["fast", "balanced", "heavy"];
 // Real provider API model IDs (verified available to the configured keys on 2026-12-25).
 export const DEFAULT_ROUTING_CHAINS = {
   fast: [
-    { provider: "google_gemini", model: "gemini-2.5-flash" },
+    { provider: "google_gemini", model: "gemini-3.5-flash-lite" },
     { provider: "openai", model: "gpt-4o-mini" },
     { provider: "anthropic", model: "claude-sonnet-5-6" },
   ],
   balanced: [
+    { provider: "google_gemini", model: "gemini-3.8-flash" },
     { provider: "openai", model: "gpt-4.1" },
-    { provider: "google_gemini", model: "gemini-2.5-pro" },
     { provider: "anthropic", model: "claude-sonnet-5-6" },
   ],
   heavy: [
+    { provider: "google_gemini", model: "gemini-3.8-flash" },
     { provider: "openai", model: "gpt-5.5" },
     { provider: "anthropic", model: "claude-opus-5-6" },
-    { provider: "google_gemini", model: "gemini-2.5-pro" },
   ],
 };
 
@@ -69,6 +69,13 @@ function classifyHttp(status) {
   if (status === 429) return "http_429";
   if (status >= 500) return "http_5xx";
   return "http_4xx";
+}
+
+function isQuotaExhaustedError(httpStatus, json) {
+  if (httpStatus !== 429 || !json || typeof json !== "object") return false;
+  const err = json.error;
+  if (!err || typeof err !== "object") return false;
+  return err.type === "insufficient_quota" || err.code === "credit_balance_exhausted";
 }
 
 function buildRequest(provider, model, apiKey, { systemPrompt, userPrompt, maxOutputTokens }) {
@@ -170,7 +177,16 @@ async function callProvider({ provider, model, apiKey, input, fetchImpl, timeout
       json = null;
     }
     if (!res.ok) {
-      return { ok: false, status: classifyHttp(res.status), httpStatus: res.status, latencyMs };
+      const status = classifyHttp(res.status);
+      const quotaExhausted = isQuotaExhaustedError(res.status, json);
+      return {
+        ok: false,
+        status,
+        failoverReason: quotaExhausted ? "quota_exhausted" : status,
+        quotaExhausted,
+        httpStatus: res.status,
+        latencyMs,
+      };
     }
     return {
       ok: true,
@@ -224,6 +240,7 @@ export async function routeAiCall(params) {
   let attempts = 0;
   let lastFailure = null;
   let skippedCount = 0;
+  const exhaustedProviders = new Set();
 
   const chain = resolveChain(tier, params.routingChains);
   // Allow cycling through the chain if it is shorter than the retry cap.
@@ -234,6 +251,13 @@ export async function routeAiCall(params) {
     const entry = chain[cursor % chain.length];
     cursor += 1;
     const { provider, model } = entry;
+    if (exhaustedProviders.has(provider)) {
+      const hasViable = chain.some((e) => !exhaustedProviders.has(e.provider) && String(env[PROVIDER_ENV_VARS[e.provider]] ?? "").trim());
+      if (!hasViable) {
+        return done("failed", lastFailure ?? "quota_exhausted", null, null, null);
+      }
+      continue;
+    }
     const apiKey = String(env[PROVIDER_ENV_VARS[provider]] ?? "").trim();
 
     if (!apiKey) {
@@ -303,14 +327,24 @@ export async function routeAiCall(params) {
       return done("ok", null, result.text, provider, model, { inputTokens, outputTokens, estimated, costUsd });
     }
 
-    lastFailure = result.status;
+    const failureReason = result.failoverReason ?? result.status;
+    lastFailure = failureReason;
+    if (result.quotaExhausted) {
+      exhaustedProviders.add(provider);
+    }
     const settled = await settleCall({
       tier, provider, model, status: result.status, httpStatus: result.httpStatus, latencyMs: result.latencyMs,
-      failoverReason: result.status, inputTokens: 0, outputTokens: 0, estimated: false, costUsd: 0,
+      failoverReason: failureReason, inputTokens: 0, outputTokens: 0, estimated: false, costUsd: 0,
     });
-    trail.push({ provider, model, status: result.status, httpStatus: result.httpStatus });
+    trail.push({ provider, model, status: result.status, failoverReason: failureReason, httpStatus: result.httpStatus });
     if (settled && settled.budget_paused) {
       return done("budget_paused", settled.reason ?? "budget_cap", null, null, null);
+    }
+    if (result.quotaExhausted) {
+      const hasViable = chain.some((e) => !exhaustedProviders.has(e.provider) && String(env[PROVIDER_ENV_VARS[e.provider]] ?? "").trim());
+      if (!hasViable) {
+        return done("failed", failureReason, null, null, null);
+      }
     }
     if (attempts >= cap) {
       return done("retry_cap_exceeded", "retry_cap_exceeded", null, null, null);

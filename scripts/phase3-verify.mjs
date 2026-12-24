@@ -130,6 +130,9 @@ function createMockFetch(behavior, calls, usage = [1000, 500]) {
     if (typeof b === "number") {
       return new Response(JSON.stringify({ error: "mock" }), { status: b, headers: { "Content-Type": "application/json" } });
     }
+    if (b && typeof b === "object" && typeof b.status === "number") {
+      return new Response(JSON.stringify(b.body ?? { error: "mock" }), { status: b.status, headers: { "Content-Type": "application/json" } });
+    }
     const body = okBody(provider, b === "ok_no_usage" ? null : usage);
     return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
   };
@@ -198,7 +201,7 @@ await runCase(2, "429 / 500 / timeout on primary fails over to backup and logs f
     notes.push(String(failure) + "->" + failedRow.status);
   }
   // Missing Anthropic key is skipped cleanly and logged without consuming attempts.
-  const db = createMockLedger({ chains: { ...DEFAULT_ROUTING_CHAINS, heavy: [{ provider: "anthropic", model: "claude-opus-5-6" }, { provider: "google_gemini", model: "gemini-2.5-pro" }] } });
+  const db = createMockLedger({ chains: { ...DEFAULT_ROUTING_CHAINS, heavy: [{ provider: "anthropic", model: "claude-opus-5-6" }, { provider: "google_gemini", model: "gemini-3.8-flash" }] } });
   const r = await runStep(db, "heavy", createMockFetch({}, []), ENV_NO_ANTHROPIC);
   assert(r.outcome === "ok" && r.provider === "google_gemini", "anthropic skip then gemini");
   assert(db.ledger.some((l) => l.status === "skipped_missing_key" && l.attempt_no == null), "skip logged");
@@ -210,31 +213,42 @@ await runCase(3, "token usage (exact + estimated fallback) and exact USD cost re
   const db = createMockLedger({ maxWorkflow: 100, maxDaily: 100 });
   db.currentStep = 0;
   const exact = await runStep(db, "fast", createMockFetch({}, [], [1000, 500]));
-  const expected = calculateCallCostUsd("gemini-2.5-flash", 1000, 500);
-  assert(exact.outcome === "ok" && exact.estimated === false, "exact usage not estimated");
+  const expectedLite = calculateCallCostUsd("gemini-3.5-flash-lite", 1000, 500);
+  assert(exact.outcome === "ok" && exact.model === "gemini-3.5-flash-lite" && exact.estimated === false, "exact usage not estimated");
   assert(exact.inputTokens === 1000 && exact.outputTokens === 500, "exact tokens parsed");
-  assert(Math.abs(exact.costUsd - expected) < 1e-12, "exact cost " + exact.costUsd + " vs " + expected);
-  assert(Math.abs(expected - (1000 * 0.3 + 500 * 2.5) / 1e6) < 1e-12, "pricing math");
+  assert(Math.abs(exact.costUsd - expectedLite) < 1e-12, "exact cost " + exact.costUsd + " vs " + expectedLite);
+  assert(Math.abs(expectedLite - (1000 * 0.3 + 500 * 2.5) / 1e6) < 1e-12, "gemini-3.5-flash-lite pricing math");
 
   db.currentStep = 1;
-  const est = await runStep(db, "balanced", createMockFetch({ openai: "ok_no_usage" }, []));
+  const exactBalanced = await runStep(db, "balanced", createMockFetch({}, [], [1000, 500]));
+  const expected38 = calculateCallCostUsd("gemini-3.8-flash", 1000, 500);
+  assert(exactBalanced.outcome === "ok" && exactBalanced.model === "gemini-3.8-flash", "balanced -> gemini-3.8-flash");
+  assert(Math.abs(exactBalanced.costUsd - expected38) < 1e-12, "gemini-3.8-flash exact cost");
+  assert(Math.abs(expected38 - (1000 * 0.75 + 500 * 3.75) / 1e6) < 1e-12, "gemini-3.8-flash pricing math");
+
+  db.currentStep = 2;
+  const oaiDb = createMockLedger({
+    maxWorkflow: 100,
+    maxDaily: 100,
+    chains: { ...DEFAULT_ROUTING_CHAINS, balanced: [{ provider: "openai", model: "gpt-4.1" }] },
+  });
+  const est = await runStep(oaiDb, "balanced", createMockFetch({ openai: "ok_no_usage" }, []));
   assert(est.outcome === "ok" && est.provider === "openai", "balanced ok via openai");
   assert(est.estimated === true, "missing usage marked estimated");
-  const row = db.ledger.find((l) => l.step_index === 1 && l.status === "ok");
+  const row = oaiDb.ledger.find((l) => l.step_index === 0 && l.status === "ok");
   assert(row && row.estimated === true, "estimated flag recorded in ledger");
 
   const gem = db.rollups.google_gemini;
-  const oai = db.rollups.openai;
-  assert(gem && gem.call_count === 1 && Math.abs(gem.spend_usd - expected) < 1e-9, "gemini rollup");
+  const oai = oaiDb.rollups.openai;
+  assert(gem && gem.call_count === 2 && Math.abs(gem.spend_usd - (expectedLite + expected38)) < 1e-9, "gemini rollup");
   assert(oai && oai.call_count === 1 && oai.spend_usd > 0, "openai rollup");
-  assert(Math.abs(db.dailyTotal() - (gem.spend_usd + oai.spend_usd)) < 1e-9, "daily total = sum of providers");
   assert(Math.abs(db.wf.spend_usd - db.dailyTotal()) < 1e-9, "workflow spend matches");
-  return "exact cost $" + expected.toFixed(6) + " (1000 in / 500 out gemini-2.5-flash); fallback estimated=true; rollup total $" + db.dailyTotal().toFixed(6);
+  return "gemini-3.5-flash-lite $" + expectedLite.toFixed(6) + " + gemini-3.8-flash $" + expected38.toFixed(6) + "; openai fallback estimated=true";
 });
 
 await runCase(4, "low max_workflow_spend_usd / max_daily_spend_usd pauses job and blocks next AI call", async () => {
   // Workflow cap: one call costs more than the cap -> paused after settle.
-  const cost = calculateCallCostUsd("gemini-2.5-flash", 1000, 500);
+  const cost = calculateCallCostUsd("gemini-3.5-flash-lite", 1000, 500);
   const db = createMockLedger({ maxWorkflow: cost / 2, maxDaily: 100 });
   db.currentStep = 0;
   const first = await runStep(db, "fast", createMockFetch({}, []));
@@ -276,6 +290,51 @@ await runCase(5, "repeated failures stop cleanly at max_step_retries (default 3)
   const again = await runStep(db, "heavy", createMockFetch({}, calls2));
   assert(again.outcome === "retry_cap_exceeded" && calls2.length === 0, "reservation refuses after cap");
   return "3 attempts, 3 ledger rows, 4th dispatch refused without HTTP";
+});
+
+await runCase(6, "OpenAI insufficient_quota / credit_balance_exhausted 429 fails over cleanly without wasting retries", async () => {
+  // 6a. Fails over from exhausted OpenAI to Gemini and logs failoverReason = quota_exhausted.
+  const db1 = createMockLedger({
+    chains: {
+      ...DEFAULT_ROUTING_CHAINS,
+      balanced: [
+        { provider: "openai", model: "gpt-4.1" },
+        { provider: "google_gemini", model: "gemini-3.8-flash" },
+      ],
+    },
+  });
+  const calls1 = [];
+  const r1 = await runStep(
+    db1,
+    "balanced",
+    createMockFetch(
+      { openai: { status: 429, body: { error: { type: "insufficient_quota", code: "credit_balance_exhausted" } } } },
+      calls1
+    )
+  );
+  assert(r1.outcome === "ok" && r1.provider === "google_gemini", "failover to gemini on quota_exhausted");
+  const failedRow = db1.ledger.find((l) => l.provider === "openai" && l.status === "http_429");
+  const okRow = db1.ledger.find((l) => l.status === "ok");
+  assert(failedRow && failedRow.failoverReason === "quota_exhausted", "failed row records quota_exhausted");
+  assert(okRow && okRow.failoverReason === "quota_exhausted", "ok row records quota_exhausted failover reason");
+
+  // 6b. When only OpenAI is configured, stops after 1 attempt instead of burning max_step_retries (3).
+  const db2 = createMockLedger({
+    chains: { ...DEFAULT_ROUTING_CHAINS, balanced: [{ provider: "openai", model: "gpt-4.1" }] },
+  });
+  const calls2 = [];
+  const r2 = await runStep(
+    db2,
+    "balanced",
+    createMockFetch(
+      { openai: { status: 429, body: { error: { type: "insufficient_quota", code: "credit_balance_exhausted" } } } },
+      calls2
+    ),
+    { OPENAI_API_KEY: "mock-openai" }
+  );
+  assert(r2.outcome === "failed" && r2.reason === "quota_exhausted", "stops with quota_exhausted " + r2.outcome + "/" + r2.reason);
+  assert(r2.attempts === 1 && calls2.length === 1, "does not retry exhausted provider (" + calls2.length + " calls)");
+  return "quota_exhausted fails over cleanly to Gemini and stops after 1 attempt when no backup exists";
 });
 
 if (LIVE) {
