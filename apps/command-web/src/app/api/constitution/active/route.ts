@@ -1,6 +1,9 @@
 import { timingSafeEqual } from "crypto";
 import { NextResponse } from "next/server";
-import { sha256Hex } from "@/lib/canonical-hash";
+import {
+  compileGlobalInstructionsHeader,
+  verifyConstitutionIntegrity,
+} from "@/lib/constitution.mjs";
 import { getOwnerSessionFromRequest } from "@/lib/owner-auth";
 
 export const dynamic = "force-dynamic";
@@ -35,24 +38,6 @@ function verifyRuntimeBearer(request: Request): boolean {
   const b = Buffer.from(configured, "utf8");
   if (a.length !== b.length) return false;
   return timingSafeEqual(a, b);
-}
-
-function compileGlobalInstructionsHeader(row: ActiveConstitutionRow, integrityVerified: boolean): string {
-  const invariants = Array.isArray(row.compiled_json?.invariants)
-    ? (row.compiled_json.invariants as string[])
-    : [];
-  const lines = [
-    `[NEXUS GLOBAL CONSTITUTION v${row.version}]`,
-    `org_id: ${row.org_id}`,
-    `content_sha256: ${row.content_sha256}`,
-    `integrity_verified: ${integrityVerified ? "true" : "false"}`,
-    `activated_by: ${row.activated_by ?? "unknown"}`,
-    `activated_at: ${row.activated_at ?? "unknown"}`,
-    `locked_invariants: ${invariants.join(", ") || "none"}`,
-    `---`,
-    row.content_yaml.trim(),
-  ];
-  return lines.join("\n");
 }
 
 export async function GET(request: Request) {
@@ -118,9 +103,8 @@ export async function GET(request: Request) {
     );
   }
 
-  const normalizedYaml = active.content_yaml.replace(/\r\n/g, "\n").trim();
-  const computedSha256 = await sha256Hex(normalizedYaml);
-  const integrityVerified = computedSha256 === active.content_sha256.toLowerCase();
+  // Shared with worker-tick: SHA-256 of CRLF-normalized, trimmed content_yaml (unchanged semantics).
+  const { integrityVerified, computedSha256 } = verifyConstitutionIntegrity(active);
 
   return NextResponse.json(
     {

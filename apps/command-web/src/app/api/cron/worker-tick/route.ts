@@ -21,6 +21,14 @@ import {
   SHA256_HEX_RE,
   buildMemoryEvidenceSummary,
 } from "@/lib/memory-outbox.mjs";
+import {
+  compileGlobalInstructionsHeader,
+  composeSystemPrompt,
+  shouldFailClosedOnConstitutionIntegrity,
+  verifyConstitutionIntegrity,
+  type ConstitutionGateCode,
+  type ConstitutionRowLike,
+} from "@/lib/constitution.mjs";
 
 const NOMOTHEA_POLICY_KEY = NOMOTHEA_GUARDRAIL_RULES.join("+");
 
@@ -85,6 +93,53 @@ async function resolveProjectKey(
     return key || null;
   } catch {
     return null;
+  }
+}
+
+interface ConstitutionGate {
+  ok: boolean;
+  code: ConstitutionGateCode | null;
+  row: ConstitutionRowLike | null;
+  integrityVerified: boolean;
+  computedSha256: string | null;
+}
+
+/**
+ * Load the currently active Global Constitution for the org (same columns/order as
+ * /api/constitution/active, plus an org_id filter so it stays multi-org safe) and verify its SHA-256.
+ * Any read failure is treated as unavailable (fail closed; the AI model is not called).
+ */
+async function loadActiveConstitutionGate(
+  db: { url: string; key: string },
+  orgId: string
+): Promise<ConstitutionGate> {
+  try {
+    const res = await fetch(
+      `${db.url}/rest/v1/constitution_versions?select=id,org_id,version,status,content_yaml,compiled_json,content_sha256,activated_by,activated_at&org_id=eq.${encodeURIComponent(orgId)}&status=eq.active&order=activated_at.desc&limit=1`,
+      {
+        method: "GET",
+        headers: {
+          apikey: db.key,
+          Authorization: `Bearer ${db.key}`,
+          "Accept-Profile": "nexus",
+          Accept: "application/json",
+        },
+        cache: "no-store",
+      }
+    );
+    if (!res.ok) {
+      return { ok: false, code: "constitution_unavailable", row: null, integrityVerified: false, computedSha256: null };
+    }
+    const rows = (await res.json()) as ConstitutionRowLike[];
+    const row = Array.isArray(rows) && rows[0] ? rows[0] : null;
+    if (!row) {
+      return { ok: false, code: "constitution_missing", row: null, integrityVerified: false, computedSha256: null };
+    }
+    const { integrityVerified, computedSha256 } = verifyConstitutionIntegrity(row);
+    const gate = shouldFailClosedOnConstitutionIntegrity(row, integrityVerified);
+    return { ok: gate.ok, code: gate.code, row, integrityVerified, computedSha256 };
+  } catch {
+    return { ok: false, code: "constitution_unavailable", row: null, integrityVerified: false, computedSha256: null };
   }
 }
 
@@ -278,6 +333,8 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
     const rawAiTier =
       typeof planBody.ai_tier === "string" ? planBody.ai_tier.trim().toLowerCase() : "";
     const isAiPlan = (TIERS as string[]).includes(rawAiTier);
+    const claimOrgId =
+      typeof claim.org_id === "string" && claim.org_id.trim() ? claim.org_id.trim() : DEFAULT_ORG_ID;
 
     let targetState: "Verifying" | "Completed" | "Blocked" | "Failed" = "Verifying";
     let stepStatus: "Completed" | "Blocked" | "Failed" = "Completed";
@@ -302,8 +359,23 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
           : typeof planBody.user_prompt === "string" && planBody.user_prompt.trim()
             ? planBody.user_prompt.trim()
             : "Reply with OK.";
-      const systemPrompt =
+      const planSystemPrompt =
         typeof planBody.system_prompt === "string" ? planBody.system_prompt : null;
+
+      // Global Instructions: every AI run receives the active constitution header first.
+      const constitutionGate = await loadActiveConstitutionGate(db, claimOrgId);
+      const constitutionMeta = {
+        constitution_version: constitutionGate.row?.version ?? null,
+        constitution_sha256: constitutionGate.row?.content_sha256 ?? null,
+        constitution_integrity_verified: constitutionGate.integrityVerified,
+        constitution_injected: constitutionGate.ok,
+      };
+      const systemPrompt = constitutionGate.ok && constitutionGate.row
+        ? composeSystemPrompt(
+            compileGlobalInstructionsHeader(constitutionGate.row, true),
+            planSystemPrompt
+          )
+        : planSystemPrompt;
       const maxOutputTokens = Number.isFinite(Number(planBody.max_output_tokens))
         ? Math.min(Math.max(Math.trunc(Number(planBody.max_output_tokens)), 16), 1024)
         : 256;
@@ -319,7 +391,22 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
         routingChains = null;
       }
 
-      const aiRes = await routeAiCall({
+      // Fail closed: missing, tampered, or unreadable constitution => no AI call, zero spend.
+      const aiRes = !constitutionGate.ok
+        ? {
+            outcome: "blocked" as const,
+            reason: constitutionGate.code ?? "constitution_unavailable",
+            text: null,
+            provider: null,
+            model: null,
+            attempts: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            estimated: false,
+            costUsd: 0,
+            trail: [],
+          }
+        : await routeAiCall({
         tier: rawAiTier,
         systemPrompt,
         userPrompt: prompt,
@@ -420,7 +507,12 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
         });
       }
 
-      if (!aiOk) {
+      if (!constitutionGate.ok) {
+        targetState = "Failed";
+        stepStatus = "Failed";
+        errorCode = constitutionGate.code ?? "constitution_unavailable";
+        errorMessage = "Active Global Constitution missing, unreadable, or failed SHA-256 integrity; AI step not run.";
+      } else if (!aiOk) {
         targetState = "Failed";
         stepStatus = "Failed";
         errorCode = aiRes.reason || "ai_step_failed";
@@ -498,12 +590,16 @@ async function handleWorkerTick(request: Request): Promise<NextResponse> {
           worker_id: CRON_WORKER_ID,
           guardrail_rule: wantsEuroblendGuardrail ? EUROBLEND_GUARDRAIL_RULE_ID : null,
           guardrail_rules: wantsNomotheaGuardrail ? [...NOMOTHEA_GUARDRAIL_RULES] : null,
+          // Non-secret constitution metadata only (never the YAML or composed prompt).
+          ...constitutionMeta,
         },
         p_output_payload: {
           outcome: aiRes.outcome,
           attempts: aiRes.attempts,
           input_tokens: aiRes.inputTokens,
           output_tokens: aiRes.outputTokens,
+          constitution_injected: constitutionMeta.constitution_injected,
+          constitution_version: constitutionMeta.constitution_version,
           // Phase 8: guardrail telemetry contract { ok, rules_checked, violations, policy_key } (existing fields kept).
           guardrail: guardrailResult
             ? {

@@ -81,6 +81,12 @@ jobs:
       - name: Phase 8 Nomothea guardrail telemetry & canonical plan hash verification
         run: node scripts/phase8-verify.mjs
 
+      - name: Check constitution verify script
+        run: node --check scripts/constitution-verify.mjs
+
+      - name: Constitution injection into worker-tick verification (zero spend)
+        run: node scripts/constitution-verify.mjs
+
       - name: Build command-web
         working-directory: apps/command-web
         run: pnpm build
