@@ -1,6 +1,14 @@
 import { NextResponse } from "next/server";
 import { getNexusRpcConfig, validateWorkerId, verifyWorkerBearer } from "@/lib/worker-auth";
 import { routeAiCall, TIERS, type ReservationResult } from "@/lib/ai-router.mjs";
+import {
+  compileGlobalInstructionsHeader,
+  composeSystemPrompt,
+  shouldFailClosedOnConstitutionIntegrity,
+  verifyConstitutionIntegrity,
+  type ConstitutionGateCode,
+  type ConstitutionRowLike,
+} from "@/lib/constitution.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -9,6 +17,53 @@ export const revalidate = 0;
 const NO_STORE = { "Cache-Control": "no-store, max-age=0" };
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const PROVIDER_TIMEOUT_MS = 30_000;
+// Same org convention as get_spend_routing_overview below (this route takes no org_id).
+const DEFAULT_ORG_ID = "mbanatao";
+
+interface ConstitutionGate {
+  ok: boolean;
+  code: ConstitutionGateCode | null;
+  row: ConstitutionRowLike | null;
+  integrityVerified: boolean;
+}
+
+/**
+ * Load the currently active Global Constitution for the org (same query as worker-tick) and verify
+ * its SHA-256. Any read failure is treated as unavailable (fail closed; the AI model is not called).
+ */
+async function loadActiveConstitutionGate(
+  db: { url: string; key: string },
+  orgId: string
+): Promise<ConstitutionGate> {
+  try {
+    const res = await fetch(
+      `${db.url}/rest/v1/constitution_versions?select=id,org_id,version,status,content_yaml,compiled_json,content_sha256,activated_by,activated_at&org_id=eq.${encodeURIComponent(orgId)}&status=eq.active&order=activated_at.desc&limit=1`,
+      {
+        method: "GET",
+        headers: {
+          apikey: db.key,
+          Authorization: `Bearer ${db.key}`,
+          "Accept-Profile": "nexus",
+          Accept: "application/json",
+        },
+        cache: "no-store",
+      }
+    );
+    if (!res.ok) {
+      return { ok: false, code: "constitution_unavailable", row: null, integrityVerified: false };
+    }
+    const rows = (await res.json()) as ConstitutionRowLike[];
+    const row = Array.isArray(rows) && rows[0] ? rows[0] : null;
+    if (!row) {
+      return { ok: false, code: "constitution_missing", row: null, integrityVerified: false };
+    }
+    const { integrityVerified } = verifyConstitutionIntegrity(row);
+    const gate = shouldFailClosedOnConstitutionIntegrity(row, integrityVerified);
+    return { ok: gate.ok, code: gate.code, row, integrityVerified };
+  } catch {
+    return { ok: false, code: "constitution_unavailable", row: null, integrityVerified: false };
+  }
+}
 
 /**
  * POST /api/worker/ai — Phase 3 server-side AI step execution.
@@ -69,7 +124,7 @@ export async function POST(request: Request) {
   const stepIndex = Number(body.stepIndex ?? 0);
   const tier = typeof body.tier === "string" ? body.tier.trim().toLowerCase() : "balanced";
   const prompt = typeof body.prompt === "string" ? body.prompt : "";
-  const systemPrompt = typeof body.systemPrompt === "string" ? body.systemPrompt : null;
+  const callerSystemPrompt = typeof body.systemPrompt === "string" ? body.systemPrompt : null;
   const stepKey = typeof body.stepKey === "string" ? body.stepKey.trim().slice(0, 120) : null;
   const maxOutputTokens = Number(body.maxOutputTokens ?? 1024);
 
@@ -87,6 +142,33 @@ export async function POST(request: Request) {
       { status: 400, headers: NO_STORE }
     );
   }
+
+  // Global Instructions: fail closed BEFORE any budget reservation or AI call.
+  const constitutionGate = await loadActiveConstitutionGate(db, DEFAULT_ORG_ID);
+  const constitutionMeta = {
+    constitution_version: constitutionGate.row?.version ?? null,
+    constitution_sha256: constitutionGate.row?.content_sha256 ?? null,
+    constitution_integrity_verified: constitutionGate.integrityVerified,
+    constitution_injected: constitutionGate.ok,
+  };
+  if (!constitutionGate.ok || !constitutionGate.row) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: constitutionGate.code ?? "constitution_unavailable",
+        outcome: "blocked",
+        attempts: 0,
+        cost_usd: 0,
+        ...constitutionMeta,
+        constitution_injected: false,
+      },
+      { status: 503, headers: NO_STORE }
+    );
+  }
+  const systemPrompt = composeSystemPrompt(
+    compileGlobalInstructionsHeader(constitutionGate.row, true),
+    callerSystemPrompt
+  );
 
   let routingChains: unknown = null;
   try {
@@ -163,6 +245,8 @@ export async function POST(request: Request) {
         cost_usd: result.costUsd,
         text: result.text,
         trail: result.trail,
+        // Non-secret constitution metadata only (never YAML or composed prompt).
+        ...constitutionMeta,
       },
       { status: httpStatus, headers: NO_STORE }
     );

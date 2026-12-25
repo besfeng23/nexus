@@ -213,4 +213,48 @@ await test("Outbox sanitizer: rejects system_prompt / raw prompt text, accepts c
   assert.equal(JSON.stringify(smuggled).includes("forbid_self_approval"), false);
 });
 
+const wai = readText("apps/command-web/src/app/api/worker/ai/route.ts");
+
+await test("/api/worker/ai: reuses shared constitution helper and fetches active constitution for the org", () => {
+  assert.match(wai, /from "@\/lib\/constitution\.mjs"/);
+  assert.match(wai, /const DEFAULT_ORG_ID = "mbanatao";/);
+  assert.match(wai, /constitution_versions\?select=id,org_id,version,status,content_yaml,compiled_json,content_sha256,activated_by,activated_at&org_id=eq\.\$\{encodeURIComponent\(orgId\)\}&status=eq\.active&order=activated_at\.desc&limit=1/);
+  assert.match(wai, /loadActiveConstitutionGate\(db, DEFAULT_ORG_ID\)/);
+  assert.match(wai, /verifyConstitutionIntegrity\(row\)/);
+  assert.match(wai, /shouldFailClosedOnConstitutionIntegrity\(row, integrityVerified\)/);
+  assert.match(wai, /code: "constitution_unavailable"/);
+});
+
+await test("/api/worker/ai: fails closed with 503 before routeAiCall and budget reservation", () => {
+  const authIdx = wai.indexOf("verifyWorkerBearer(request)");
+  const gateIdx = wai.indexOf("if (!constitutionGate.ok || !constitutionGate.row)");
+  const reserveIdx = wai.indexOf('callRpc(db, "reserve_ai_call_budget"');
+  const callIdx = wai.indexOf("await routeAiCall({");
+  assert.ok(authIdx > 0 && gateIdx > authIdx, "auth checked before constitution gate");
+  assert.ok(callIdx > gateIdx && reserveIdx > gateIdx, "gate precedes routeAiCall and budget reservation");
+  const block = wai.slice(gateIdx, wai.indexOf("const systemPrompt = composeSystemPrompt", gateIdx));
+  assert.match(block, /status: 503/);
+  assert.match(block, /cost_usd: 0/);
+  assert.match(block, /attempts: 0/);
+  assert.match(wai, /constitutionGate\.code \?\? "constitution_unavailable"/);
+  // Existing auth and spend controls preserved.
+  assert.match(wai, /status: auth\.status/);
+  assert.match(wai, /get_spend_routing_overview/);
+  assert.match(wai, /settle_ai_call/);
+});
+
+await test("/api/worker/ai: composed global header + caller systemPrompt is passed to routeAiCall", () => {
+  assert.match(wai, /compileGlobalInstructionsHeader\(constitutionGate\.row, true\)/);
+  assert.match(wai, /composeSystemPrompt\(\s*compileGlobalInstructionsHeader\(constitutionGate\.row, true\),\s*callerSystemPrompt\s*\)/);
+  assert.match(wai, /await routeAiCall\(\{[\s\S]*?systemPrompt,/);
+});
+
+await test("/api/worker/ai: responses carry only non-secret constitution metadata", () => {
+  for (const k of ["constitution_version:", "constitution_sha256:", "constitution_integrity_verified:", "constitution_injected:"]) {
+    assert.ok(wai.includes(k), k);
+  }
+  assert.equal((wai.match(/\.\.\.constitutionMeta,/g) || []).length, 2, "metadata on blocked + success responses");
+  assert.doesNotMatch(wai, /content_yaml:|constitution_yaml|composed_system_prompt|system_prompt:/);
+});
+
 console.log(`\nConstitution verification: ${passed}/${passed} checks passed.`);
